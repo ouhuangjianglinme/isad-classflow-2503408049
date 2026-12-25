@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>实验体系重构 · 数字教材</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <div class="brand">《信息系统分析与设计》· 数字教材
+      <small>智能体实战主线 · 信息资源管理专业</small></div>
+    <nav>
+      <a href="index.html">门户</a>
+      <a href="ch01.html">第1章</a>
+      <a href="ch09.html">第9章</a>
+      <a href="pages/appendix.html">附录</a>
+    </nav>
+  </div>
+</header>
+
+<div class="doc">
+  <aside class="side">
+    <h4>本页目录</h4>
+    <a href="#why">为什么重构</a>
+    <a href="#chain">九章编号贯穿</a>
+    <a href="#four">抗 AI 代做四机制</a>
+    <a href="#grading">评分口径</a>
+  </aside>
+
+  <main class="content">
+    <h1>实验体系重构</h1>
+    <p class="progress-txt">本章实验体系把九章内容串成同一条交付链，并给出四条防止「AI 代做」的机制。</p>
+
+    <h2 class="part" id="why">为什么重构</h2>
+    <p>原实验体系把每章做成互不相关的独立练习，学生做完第 4 章就忘了第 3 章的交接物，也无法回答「这些步骤为什么按这个顺序做」。重构的核心改动是：<b>九章共用同一个项目对象，前一章的产出物就是后一章的输入</b>。</p>
+    <p>这样做的代价是实验不能随便换题，好处是学生能真实感受到「需求变更如何传导到设计」。对信息系统分析与设计这门课来说，后者比多练几个孤立的题型更有价值。</p>
+
+    <h2 class="part" id="chain">九章编号贯穿</h2>
+    <p>每类交付物有固定编号，前一号的输出是后一号的输入。</p>
+    <table class="gtable">
+      <thead><tr><th>编号</th><th>交付物</th><th>章</th><th>作为下一章输入</th></tr></thead>
+      <tbody>
+        <tr><td>S-</td><td>场景与问题界定卡</td><td>第 1 章</td><td>R- 的约束来源</td></tr>
+        <tr><td>R-</td><td>需求契约（FR / AC 编号）</td><td>第 2–3 章</td><td>C- 的范围基线</td></tr>
+        <tr><td>C-</td><td>用例图与系统边界</td><td>第 3 章</td><td>F- 的模块划分依据</td></tr>
+        <tr><td>F-</td><td>总体设计与架构图</td><td>第 4 章</td><td>P- 的提示词与插件清单</td></tr>
+        <tr><td>P-</td><td>知识库与提示词工程</td><td>第 5 章</td><td>M- 的记忆策略</td></tr>
+        <tr><td>M-</td><td>记忆与多模态方案</td><td>第 6 章</td><td>W- 的节点编排</td></tr>
+        <tr><td>W-</td><td>工作流与多智能体编排</td><td>第 7 章</td><td>T- 的实现对象</td></tr>
+        <tr><td>T-</td><td>低代码实现与工程规范</td><td>第 8 章</td><td>U- 的测试对象</td></tr>
+        <tr><td>U-</td><td>四级评测与收口报告</td><td>第 9 章</td><td>项目结束</td></tr>
+      </tbody>
+    </table>
+    <div class="callout tip">💡 若某一编号缺失，后续所有编号都视为未完成——不能只交第 8 章的实现而不交第 3 章的需求契约。</div>
+
+    <h2 class="part" id="four">抗 AI 代做四机制</h2>
+    <p>允许使用 AI 是前提，但必须能区分「用 AI 辅助」与「让 AI 代做」。以下四条机制相互独立，任一被绕过仍可判定。</p>
+
+    <h3>机制一 · 过程留痕</h3>
+    <p>要求提交迭代记录与变更说明，而不只是最终成品。改了什么、为什么改、哪一版被否决，这些无法在事后由 AI 一次性倒推出来。评分时看的是<b>记录的连续性</b>，不是记录的措辞。</p>
+
+    <h3>机制二 · 现场答辩</h3>
+    <p>对交付物随机提问「为什么这里这么定」。能讲清取舍的人答得出来，只把生成结果粘过来的人答不出。答辩不追求流畅，追求能指出自己方案的薄弱处。</p>
+
+    <h3>机制三 · 变异题</h3>
+    <p>在原始需求上现场改动一个条件（例如「把权限从按角色改为按数据行」），要求学生当场说明方案哪里要改。这检验的是对结构的理解，不是记忆力。</p>
+
+    <h3>机制四 · 对照基线</h3>
+    <p>给出一个明确不充分的方案作为对照，要求学生指出它缺什么。比「请给出方案」更能暴露真实判断力——它考的是<b>识别缺陷</b>的能力。</p>
+
+    <div class="callout tip">💡 四条机制的共同点：都要求学生说出「自己的方案哪里不行」。承认薄弱处不会被扣分，说不出才会。</div>
+
+    <h2 class="part" id="grading">评分口径</h2>
+    <table class="gtable">
+      <thead><tr><th>维度</th><th>看什么</th><th>不看什么</th></tr></thead>
+      <tbody>
+        <tr><td>完整性</td><td>九类编号是否齐备、是否互相衔接</td><td>篇幅长短</td></tr>
+        <tr><td>可追溯</td><td>每处改动能否对上需求编号</td><td>排版是否美观</td></tr>
+        <tr><td>诚实性</td><td>未完成事项是否如实写出并说明原因</td><td>是否全部完成</td></tr>
+        <tr><td>判断力</td><td>能否指出自身方案的限制与风险</td><td>是否提到 AI 工具</td></tr>
+      </tbody>
+    </table>
+
+    <p class="progress-txt">相关页面：<a href="课程实验环境.html">课程实验环境</a>、<a href="project-packs.html">场景项目包</a>、<a href="pages/appendix.html">附录</a>。</p>
+    <p class="progress-txt">说明：本页在原发放教材中缺失（章节导航指向它但文件不存在），由 2503408049 王妍佳按九章引用处补写。</p>
+  </main>
+</div>
+
+<div id="termtip"></div>
+<script src="../app.js"></script>
+<script src="../classflow-cloud.js?v=1.7.1"></script>
+<script src="../classflow.js?v=1.7.1"></script>
+</body>
+</html>

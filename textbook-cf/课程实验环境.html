@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>课程实验环境 · 数字教材</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <div class="brand">《信息系统分析与设计》· 数字教材
+      <small>智能体实战主线 · 信息资源管理专业</small></div>
+    <nav>
+      <a href="index.html">门户</a>
+      <a href="ch01.html">第1章</a>
+      <a href="ch09.html">第9章</a>
+      <a href="pages/appendix.html">附录</a>
+    </nav>
+  </div>
+</header>
+
+<div class="doc">
+  <aside class="side">
+    <h4>本页目录</h4>
+    <a href="#need">最低配置</a>
+    <a href="#platform">平台与工具</a>
+    <a href="#local">本地环境</a>
+    <a href="#offline">离线可用性</a>
+    <a href="#faq">常见问题</a>
+  </aside>
+
+  <main class="content">
+    <h1>课程实验环境</h1>
+    <p class="progress-txt">本页说明本课程各章实验所需的平台、工具与本地环境，以及断网时的替代方案。</p>
+
+    <h2 class="part" id="need">最低配置</h2>
+    <table class="gtable">
+      <thead><tr><th>项</th><th>要求</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>浏览器</td><td>Chrome / Edge / Firefox 近两年版本</td><td>教材页面与课堂互动悬浮条均在此运行</td></tr>
+        <tr><td>网络</td><td>首次使用时需要</td><td>用于加载云端互动与平台注册；名单管理与数据导出可离线</td></tr>
+        <tr><td>账号</td><td>智能体平台账号一个</td><td>第 1、5、7、8 章实验需要</td></tr>
+        <tr><td>代码托管</td><td>GitHub 账号（可选）</td><td>第 8、9 章交付与协作使用</td></tr>
+        <tr><td>本地工具</td><td>无需安装</td><td>教材为静态站点，任何静态服务器均可</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="part" id="platform">平台与工具</h2>
+    <table class="gtable">
+      <thead><tr><th>工具</th><th>用途</th><th>对应章节</th></tr></thead>
+      <tbody>
+        <tr><td>扣子 Coze</td><td>零代码创建智能体、配置人设与提示词、编排工作流</td><td>第 1、4、5、6、7 章</td></tr>
+        <tr><td>知识库 / RAG 配置</td><td>语料入库、切片与检索策略</td><td>第 5 章</td></tr>
+        <tr><td>GitHub</td><td>版本管理、Issue 提交、Pages 发布</td><td>第 8、9 章</td></tr>
+        <tr><td>XLSX / CSV</td><td>名单与课堂数据的导入导出</td><td>课堂互动</td></tr>
+        <tr><td>ima 知识库</td><td>课程配套资料与案例来源</td><td>全书</td></tr>
+        <tr><td>表格与绘图工具</td><td>用例图、类图、时序图的绘制</td><td>第 3、4 章</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="part" id="local">本地环境</h2>
+    <p>教材是一个纯静态站点，不需要构建步骤。用任意静态服务器把仓库根目录作为站点根即可：</p>
+    <div class="callout tip">💡 在仓库根目录执行 <code>python -m http.server 8021</code>，浏览器访问 <code>http://localhost:8021/</code>。端口可换成任意未占用值。</div>
+    <p>仓库结构上，教材页面位于教材目录内，通过相对路径引用根目录的 <code>style.css</code>、<code>app.js</code>、<code>classflow.js</code> 与 <code>classflow-cloud.js</code>。因此<b>教材目录不能单独拷走使用</b>，必须与根目录的这些文件放在一起。</p>
+
+    <h2 class="part" id="offline">离线可用性</h2>
+    <table class="gtable">
+      <thead><tr><th>功能</th><th>断网时</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>阅读教材正文</td><td>可用</td><td>全部为本地文件</td></tr>
+        <tr><td>名单导入与考勤标记</td><td>可用</td><td>数据存在本机浏览器</td></tr>
+        <tr><td>导出数据包</td><td>可用</td><td>名单与考勤来自本机；云端三表为空时不报错</td></tr>
+        <tr><td>课堂弹幕 / 题目互动</td><td>不可用</td><td>依赖云端；断网时会提示同步中断并自动重试</td></tr>
+        <tr><td>智能体平台实验</td><td>不可用</td><td>需联网</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="part" id="faq">常见问题</h2>
+    <p><b>页面提示「无法找到该网页」。</b>多半是链接指向的页面在发放的教材副本里本就不存在。请确认使用的是完整教材副本，并检查该页面是否已在副本中补齐。</p>
+    <p><b>悬浮条没有出现。</b>确认是在教材目录下的页面打开的（而非仓库根目录），并检查根目录的 <code>classflow.js</code> 是否可访问。</p>
+    <p><b>名单导入后人数变少。</b>系统会跳过重复学号的行，并在导入完成窗口中按原因分类显示跳过条数；预览阶段也会提前标红这些行。</p>
+
+    <p class="progress-txt">相关页面：<a href="lab-redesign.html">实验体系重构</a>、<a href="project-packs.html">场景项目包</a>、<a href="pages/appendix.html">附录</a>。</p>
+    <p class="progress-txt">说明：本页在原发放教材中缺失（章节导航指向它但文件不存在），由 2503408049 王妍佳按各章引用处补写。</p>
+  </main>
+</div>
+
+<div id="termtip"></div>
+<script src="../app.js"></script>
+<script src="../classflow-cloud.js?v=1.7.1"></script>
+<script src="../classflow.js?v=1.7.1"></script>
+</body>
+</html>

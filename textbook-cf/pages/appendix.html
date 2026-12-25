@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>附录 · 数字教材</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <div class="brand">《信息系统分析与设计》· 数字教材
+      <small>智能体实战主线 · 信息资源管理专业</small></div>
+    <nav>
+      <a href="../index.html">门户</a>
+      <a href="../ch01.html">第1章</a>
+      <a href="../ch09.html">第9章</a>
+      <a href="../lab-redesign.html">实验体系</a>
+    </nav>
+  </div>
+</header>
+
+<div class="doc">
+  <aside class="side">
+    <h4>附录目录</h4>
+    <a href="#glossary">术语表</a>
+    <a href="#uml">UML 速查</a>
+    <a href="#assess">考核说明</a>
+    <a href="#cases">案例库</a>
+    <a href="#cert">附录 F · 职业导航</a>
+    <a href="#modeling">附录 H · 经典方法论</a>
+    <a href="#sources">资源索引</a>
+  </aside>
+
+  <main class="content">
+    <h1>附录</h1>
+    <p class="progress-txt">全书术语、图示、考核量规、案例与职业路径的集中索引页。章节正文中的「附录 A / F / H」等引用均指向本页对应小节。</p>
+
+    <h2 class="part" id="glossary">术语表</h2>
+    <p>按章节出现顺序排列，右侧为本书统一口径的定义。课堂学习时若遇到口径不一致的表述，以本表为准。</p>
+    <table class="gtable">
+      <thead><tr><th>术语</th><th>英文</th><th>本书定义</th><th>首次出现</th></tr></thead>
+      <tbody>
+        <tr><td>智能体</td><td>Agent</td><td>以 LLM 为决策核心，具备感知、认知、行动、记忆四类能力，可自主完成任务闭环的软件实体。</td><td>第 1 章 1.1</td></tr>
+        <tr><td>系统边界</td><td>System Boundary</td><td>界定一个系统包含与不包含什么的划分线，决定后续用例范围。</td><td>第 3 章</td></tr>
+        <tr><td>提示词</td><td>Prompt</td><td>向模型提供的指令与上下文，本书中也作为「可执行的规格说明」使用。</td><td>第 3 章</td></tr>
+        <tr><td>RAG</td><td>Retrieval-Augmented Generation</td><td>检索增强生成：先从知识库检索片段，再交由模型组织答案，以降低幻觉。</td><td>第 5 章</td></tr>
+        <tr><td>工作流</td><td>Workflow</td><td>由多个节点按条件编排的执行链路，可包含自研节点与插件节点。</td><td>第 7 章</td></tr>
+        <tr><td>知识库</td><td>Knowledge Base</td><td>供检索的结构化 / 半结构化语料集合，与「记忆」的区别在于是否跨会话持久。</td><td>第 5 章</td></tr>
+        <tr><td>四级评测</td><td>Four-level Evaluation</td><td>单元、集成、系统、验收四个层次的测试组合，见第 9 章。</td><td>第 9 章</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="part" id="uml">UML 速查</h2>
+    <p>第 3、4 章要求的图示均可用下表对应的 UML 表达。绘制工具不限。</p>
+    <table class="gtable">
+      <thead><tr><th>图种</th><th>用途</th><th>必含要素</th></tr></thead>
+      <tbody>
+        <tr><td>用例图</td><td>界定系统功能与参与者的关系</td><td>参与者、用例、系统边界、包含/扩展关系</td></tr>
+        <tr><td>类图</td><td>描述数据结构及其关系</td><td>类名、属性、方法、关联、重数</td></tr>
+        <tr><td>活动图</td><td>描述业务流程</td><td>起止节点、分支、并行、泳道</td></tr>
+        <tr><td>时序图</td><td>描述对象间按时间顺序的交互</td><td>生命线、消息、激活条、返回消息</td></tr>
+        <tr><td>状态图</td><td>描述单一对象的状态迁移</td><td>初始/终态、状态、迁移条件</td></tr>
+        <tr><td>组件图</td><td>描述系统的模块划分</td><td>组件、接口、依赖关系</td></tr>
+        <tr><td>部署图</td><td>描述运行环境与节点分布</td><td>节点、制品、通信路径</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="part" id="assess">考核说明</h2>
+    <p>课程成绩由三部分组成，具体权重与量规如下。</p>
+    <table class="gtable">
+      <thead><tr><th>部分</th><th>权重</th><th>主要考察点</th></tr></thead>
+      <tbody>
+        <tr><td>过程</td><td>40%</td><td>需求契约与迭代记录的完整性；是否如实记录未完成事项</td></tr>
+        <tr><td>综合项目</td><td>40%</td><td>能否在真实约束下跑通「需求—设计—实现—验证」闭环</td></tr>
+        <tr><td>期末</td><td>20%</td><td>对方法论的理解，以及对自己做过的东西作出判断的能力</td></tr>
+      </tbody>
+    </table>
+    <div class="callout tip">💡 过程分看重「可追溯」而非「好看」：写了未完成事项并说明原因，比把未完成事项写成已完成更能得分。</div>
+
+    <h2 class="part" id="cases">案例库</h2>
+    <p>课程配套智能体创新实践案例，按八大板块编排，其中 18 例已编入各章正文，其余作为选题池供综合项目与竞赛使用。</p>
+    <div class="two">
+      <div class="card"><b>档案 / 政务</b><br>权限前置、可溯源问答、利用工单流转</div>
+      <div class="card"><b>图书馆</b><br>馆藏结构化查询、参考咨询转人工</div>
+      <div class="card"><b>企业情报</b><br>定时采集、去重、结构化简报</div>
+      <div class="card"><b>教育</b><br>个性化学习路径、作业反馈辅助</div>
+      <div class="card"><b>医疗健康</b><br>预问诊、报告解读、随访提醒</div>
+      <div class="card"><b>文旅</b><br>导览问答、行程规划、多语种服务</div>
+      <div class="card"><b>电商与客服</b><br>售前咨询、售后工单、情绪识别</div>
+      <div class="card"><b>制造与运维</b><br>设备诊断、知识检索、工单派发</div>
+    </div>
+    <div class="callout tip">💡 本节板块划分对应 <a href="../project-packs.html">场景项目包</a> 中的三套贯穿式项目，选题时可交叉参照。</div>
+
+    <h2 class="part" id="cert">附录 F · 职业与资格导航</h2>
+    <p>本课程直接对接《国家职业分类大典》中与信息系统相关的国家职业，下表列出与本课主线最对口的方向。</p>
+    <table class="gtable">
+      <thead><tr><th>职业（编码）</th><th>与本课的对应</th></tr></thead>
+      <tbody>
+        <tr><td>信息系统分析工程技术人员（2-02-10-05）</td><td>需求 / 总体设计 / 规划——核心出口岗位</td></tr>
+        <tr><td>生成式人工智能系统应用员（4-04-05-13）</td><td>设计与调用生成式 AI 系统——与低代码搭智能体高度贴合</td></tr>
+        <tr><td>人工智能训练师（4-04-05-05）</td><td>训练智能体 / 数字人</td></tr>
+        <tr><td>人工智能工程技术人员（2-02-38-01）</td><td>智能体与大模型技术底座</td></tr>
+        <tr><td>计算机软件工程技术人员（2-02-10-03）</td><td>系统开发实现</td></tr>
+        <tr><td>信息系统运行维护工程技术人员（2-02-10-08）</td><td>实施 / 运维 / 测试</td></tr>
+        <tr><td>数据库运行管理员（4-04-05-04）</td><td>数据与 RAG 底座</td></tr>
+        <tr><td>低代码开发员（4-04-05-01 工种）</td><td>低代码开发——第 8 章主线</td></tr>
+        <tr><td>智能体开发员（新工种）</td><td>基于大模型开发可自主规划、调用工具的智能体</td></tr>
+      </tbody>
+    </table>
+    <p>资格认证方面，可关注软考（系统分析师 / 系统架构设计师）、CISA（信息系统审计）与信息系统监理师，考试内容与本课第 3、4、9 章有较多重叠。</p>
+
+    <h2 class="part" id="modeling">附录 H · 经典方法论深度补充</h2>
+    <p>第 1–3 章介绍的原版信息系统分析与设计方法，是判断「智能体方案是否成熟」的尺子。本章按引用编号给出补充说明。</p>
+
+    <h3 id="h1">附录 H.1 · 霍尔三维结构与 WSR 系统方法论</h3>
+    <p>霍尔三维结构用<b>时间维、逻辑维、知识维</b>三个维度组织复杂工程问题：时间维回答「处在哪个阶段」，逻辑维回答「每个阶段做什么」，知识维回答「需要哪些专业支撑」。把它套到智能体项目上，可以用来检查方案是否只做了逻辑维（例如只写了提示词）而忽略了时间维（例如没有迭代与验收安排）。</p>
+    <p>WSR 把系统划分为<b>物理（W）—事理（S）—人理（R）</b>三个层面。对信息资源管理专业而言，人理层面尤其重要：知识库如何被真实用户使用、权限如何分配、异常如何转人工，往往决定系统能否落地。</p>
+
+    <h3 id="h7">附录 H.7 · 知识库与提示词的边界划分</h3>
+    <p>实践中常见混淆是「该写进提示词还是该放进知识库」。一个可操作的判断顺序是：</p>
+    <ul>
+      <li>会随业务数据变化的内容（馆藏、政策条文、产品目录）→ 知识库；</li>
+      <li>恒定的行为约束（角色、语气、禁止事项）→ 提示词；</li>
+      <li>需要跨会话保留的个人信息 → 记忆，而不是知识库；</li>
+      <li>只在一次对话内有效的临时信息 → 上下文窗口。</li>
+    </ul>
+
+    <h3 id="h9">附录 H.9 · 记忆与知识库的边界</h3>
+    <p>两者的判别标准是<b>是否随会话结束而失效</b>。记忆保存的是与该用户相关的历史交互状态（偏好、进度、上次结论），知识库保存的是对所有人一致的客观语料。把二者混用会导致两个典型问题：要么把隐私写进公共知识库，要么让本该长期记住的信息在会话结束后丢失。</p>
+
+    <h2 class="part" id="sources">资源索引</h2>
+    <ul class="lit-list">
+      <li>ima 知识库《智能体宇宙》——智能体定义与分类的来源标注。</li>
+      <li>《AI 前沿研究报告》——行业进展与平台对比。</li>
+      <li>《信息系统分析与设计》教材——经典方法论部分。</li>
+      <li>中国信息通信研究院智能体创新实践案例集——本页案例库来源。</li>
+    </ul>
+
+    <div class="readbox">
+      <span class="dot"></span>
+      <button class="btn ghost">附录页</button>
+    </div>
+    <p class="progress-txt">说明：本页在原发放教材中缺失（章节导航指向它但文件不存在），由 2503408049 王妍佳按各章引用处补写，页码与编号沿用原文引用。</p>
+  </main>
+</div>
+
+<div id="termtip"></div>
+<script src="../../app.js"></script>
+<script src="../../classflow-cloud.js?v=1.7.1"></script>
+<script src="../../classflow.js?v=1.7.1"></script>
+</body>
+</html>

@@ -1,0 +1,451 @@
+/* ===========================================================
+   ClassFlow Cloud · 师生双向互动数据层
+   依赖：vendor/workbuddy-cloud-sdk.global.js（本地内置，CDN 兜底）
+   说明：云端 SDK 不提供实时订阅，采用 2 秒轮询实现秒级同步。
+   身份：课堂号 + 昵称；教师需口令，仅用于 UI 角色区分。
+   =========================================================== */
+(function(){
+  "use strict";
+
+  /* publicConfig 来自云服务开通返回值，可直接随静态站点分发 */
+  var CFG = {
+    endpoint: "https://isad-classflow.app.workbuddy.host",
+    oauthRelayBaseUrl: "https://www.workbuddy.cn/v2/as/genie-baas/oauth",
+    publishableKey: "wbpk_toVO64kJ8hHUM8rxfKeMGi_DJbJQYTwlr8gceOzDv9EeggtRH553m6N",
+    sdkLocal: "../vendor/workbuddy-cloud-sdk.global.js",
+    sdkCdn: "https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js",
+    /* A3 教师身份改进：口令不再以明文形式出现在前端源码中，此处只保存 SHA-256 哈希。
+       校验时对输入做同样的不可逆变换后比对。纯前端校验只能提高门槛，不构成服务端鉴权。 */
+    teacherCodeHash: "ff2cb246c3e0f2b4d25dcf6a6922cc24fdcba0610d278f893ca14d53ddd6c93a",
+    defaultRoom: "ISAD",
+    pollMs: 2000
+  };
+
+  var ID_KEY = "isad_classflow_live_identity_v1";
+  /* 随堂练习的作答也写进 cf_answers 表。练习题目不在 cf_questions 里，
+     因此给它们一段独立的 question_id 区间：QUIZ_BASE + 题库下标。
+     真实题目 id 是自增小整数，不会撞上这个区间，用 gt("question_id", QUIZ_BASE-1) 即可一次取回全部练习作答。 */
+  var QUIZ_BASE = 1000000;
+  var state = {
+    client: null,
+    readyPromise: null,
+    identity: null
+  };
+
+  function loadScript(src){
+    return new Promise(function(resolve, reject){
+      var s = document.createElement("script");
+      s.src = src;
+      s.onload = function(){ resolve(true); };
+      s.onerror = function(){ reject(new Error("加载失败：" + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function ensureClient(){
+    if(state.client) return Promise.resolve(state.client);
+    if(state.readyPromise) return state.readyPromise;
+    state.readyPromise = (window.WorkBuddyCloud
+        ? Promise.resolve(true)
+        : loadScript(CFG.sdkLocal).catch(function(){ return loadScript(CFG.sdkCdn); })
+      ).then(function(){
+        if(!window.WorkBuddyCloud || typeof window.WorkBuddyCloud.createWorkBuddyCloud !== "function"){
+          throw new Error("云端 SDK 未就绪");
+        }
+        state.client = window.WorkBuddyCloud.createWorkBuddyCloud({
+          endpoint: CFG.endpoint,
+          oauthRelayBaseUrl: CFG.oauthRelayBaseUrl,
+          publishableKey: CFG.publishableKey
+        });
+        return state.client;
+      }).catch(function(e){
+        state.readyPromise = null;
+        throw e;
+      });
+    return state.readyPromise;
+  }
+
+  function unwrap(res){
+    if(res && res.error) throw new Error(res.error.message || "云端请求失败");
+    return (res && res.data) || [];
+  }
+  function trim(v){ return String(v == null ? "" : v).trim(); }
+  function roomOf(){ return (state.identity && state.identity.room) || CFG.defaultRoom; }
+
+  function loadIdentity(){
+    try {
+      var raw = localStorage.getItem(ID_KEY);
+      var obj = raw ? JSON.parse(raw) : null;
+      return obj && obj.role && obj.nickname ? obj : null;
+    } catch(e){ return null; }
+  }
+  function setIdentity(role, room, nickname){
+    state.identity = {role: role, room: trim(room) || CFG.defaultRoom, nickname: trim(nickname) || "同学"};
+    try { localStorage.setItem(ID_KEY, JSON.stringify(state.identity)); } catch(e){}
+    return state.identity;
+  }
+  function clearIdentity(){
+    state.identity = null;
+    try { localStorage.removeItem(ID_KEY); } catch(e){}
+  }
+  /* ---- A3 身份校验：内置 SHA-256，不依赖 crypto.subtle，file:// 下同样可用 ---- */
+  var SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  function rotr(x, n){ return (x >>> n) | (x << (32 - n)); }
+  function utf8Bytes(s){
+    var out = [], i, c;
+    s = String(s == null ? "" : s);
+    for(i = 0; i < s.length; i++){
+      c = s.charCodeAt(i);
+      if(c < 0x80){
+        out.push(c);
+      }else if(c < 0x800){
+        out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
+      }else if(c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length){
+        var lo = s.charCodeAt(i + 1);
+        var cp = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+        out.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
+        i++;
+      }else{
+        out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+      }
+    }
+    return out;
+  }
+  function sha256Hex(str){
+    var bytes = utf8Bytes(str);
+    var bitLen = bytes.length * 8;
+    var hi = Math.floor(bitLen / 4294967296), lo = bitLen >>> 0;
+    bytes.push(0x80);
+    while(bytes.length % 64 !== 56) bytes.push(0);
+    bytes.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255);
+    bytes.push((lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+    var H = [
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ];
+    var w = new Array(64), off, i, j;
+    for(off = 0; off < bytes.length; off += 64){
+      for(i = 0; i < 16; i++){
+        w[i] = (bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) |
+               (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3];
+      }
+      for(i = 16; i < 64; i++){
+        var s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        var s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for(i = 0; i < 64; i++){
+        var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        var ch = (e & f) ^ ((~e) & g);
+        var t1 = (h + S1 + ch + SHA256_K[i] + w[i]) | 0;
+        var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var t2 = (S0 + maj) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0;
+        d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+    }
+    var out = "";
+    for(j = 0; j < 8; j++){
+      var hex = (H[j] >>> 0).toString(16);
+      while(hex.length < 8) hex = "0" + hex;
+      out += hex;
+    }
+    return out;
+  }
+  /* 定长比较：不提前 return，避免按位置提前结束的比较 */
+  function sameHash(a, b){
+    if(typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+    var diff = 0;
+    for(var i = 0; i < a.length; i++) diff |= (a.charCodeAt(i) ^ b.charCodeAt(i));
+    return diff === 0;
+  }
+  /* 返回 Promise<boolean>：比对的是不可逆哈希，源码与内存中都不出现口令原文 */
+  function checkTeacherCode(code){
+    var input = trim(code);
+    if(!input) return Promise.resolve(false);
+    return Promise.resolve(sameHash(sha256Hex(input), CFG.teacherCodeHash));
+  }
+
+  /* ---------------- 弹幕 ---------------- */
+  function sendDanmaku(text){
+    var id = state.identity;
+    if(!id) return Promise.reject(new Error("请先进入课堂"));
+    var content = trim(text).slice(0, 200);
+    if(!content) return Promise.reject(new Error("弹幕内容不能为空"));
+    return ensureClient().then(function(c){
+      return c.database.from("cf_danmaku").insert({
+        room: id.room, content: content, nickname: id.nickname, visible: true
+      }).select("id, content, nickname, created_at");
+    }).then(unwrap);
+  }
+  function fetchDanmaku(sinceId, limit){
+    var n = parseInt(sinceId, 10) || 0;
+    return ensureClient().then(function(c){
+      var q = c.database.from("cf_danmaku")
+        .select("id, room, content, nickname, visible, created_at")
+        .eq("room", roomOf())
+        .gt("id", n)
+        .order("id", {ascending:true})
+        .limit(Math.min(parseInt(limit, 10) || 50, 100));
+      return q;
+    }).then(unwrap);
+  }
+  function hideDanmaku(id){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师可隐藏弹幕"));
+    return ensureClient().then(function(c){
+      return c.database.from("cf_danmaku").update({visible:false}).eq("id", id).select("id, visible");
+    }).then(unwrap);
+  }
+
+  /* ---------------- 题目 ---------------- */
+  function publishQuestion(q){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师可发布题目"));
+    var stem = trim(q.stem).slice(0, 500);
+    if(!stem) return Promise.reject(new Error("题干不能为空"));
+    var payload = {
+      room: roomOf(),
+      stem: stem,
+      options: JSON.stringify((q.options || []).map(function(o){ return trim(o).slice(0, 120); }).filter(Boolean)),
+      answer_index: parseInt(q.answer_index, 10) >= 0 ? parseInt(q.answer_index, 10) : 0,
+      explanation: trim(q.explanation || "").slice(0, 500),
+      published: true,
+      updated_at: new Date().toISOString()
+    };
+    return ensureClient().then(function(c){
+      return c.database.from("cf_questions").insert(payload).select("id, stem, options, published, created_at");
+    }).then(unwrap);
+  }
+  /* withKey = true 时才把 answer_index 一起取回：学生端拿不到正确答案，教师端才能算准确率 */
+  function fetchQuestions(sinceId, withKey){
+    var n = parseInt(sinceId, 10) || 0;
+    var cols = "id, room, stem, options, published, created_at" + (withKey ? ", answer_index" : "");
+    return ensureClient().then(function(c){
+      return c.database.from("cf_questions")
+        .select(cols)
+        .eq("room", roomOf())
+        .eq("published", true)
+        .gt("id", n)
+        .order("id", {ascending:true})
+        .limit(100);
+    }).then(unwrap).then(function(rows){
+      /* 考勤会话与题目共用 cf_questions，靠 stem 哨兵区分；题目接口不返回考勤行 */
+      return (rows || []).filter(function(r){ return !isAttendanceRow(r); });
+    });
+  }
+  function withdrawQuestion(id){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师可撤回题目"));
+    return ensureClient().then(function(c){
+      return c.database.from("cf_questions").update({published:false, updated_at:new Date().toISOString()}).eq("id", id).select("id, published");
+    }).then(unwrap);
+  }
+
+  /* ---------------- 答卷 ---------------- */
+  function submitAnswer(questionId, choice){
+    if(!state.identity) return Promise.reject(new Error("请先进入课堂"));
+    var qid = parseInt(questionId, 10);
+    var idx = parseInt(choice, 10);
+    if(!qid || idx < 0) return Promise.reject(new Error("作答无效"));
+    return ensureClient().then(function(c){
+      return c.database.from("cf_answers").insert({
+        question_id: qid, room: roomOf(), display_name: state.identity.nickname, choice: idx
+      }).select("id, question_id, choice, created_at");
+    }).then(unwrap);
+  }
+  function fetchAnswers(questionId){
+    return ensureClient().then(function(c){
+      return c.database.from("cf_answers")
+        .select("id, question_id, display_name, choice, created_at")
+        .eq("room", roomOf())
+        .eq("question_id", parseInt(questionId, 10))
+        .order("id", {ascending:true})
+        .limit(500);
+    }).then(unwrap);
+  }
+
+  /* ---------------- 随堂练习作答 ----------------
+     与正式题目共用 cf_answers，question_id 落在 QUIZ_BASE 之后的区间。
+     教师端据此还原每个人的练习得分与每题正确率。 */
+  function submitQuizAnswer(bankIndex, choice){
+    if(!state.identity) return Promise.reject(new Error("请先进入课堂"));
+    var idx = parseInt(bankIndex, 10);
+    var c = parseInt(choice, 10);
+    if(isNaN(idx) || idx < 0) return Promise.reject(new Error("练习题目下标无效"));
+    if(!(c >= 0 && c <= 3)) return Promise.reject(new Error("练习作答无效"));
+    return ensureClient().then(function(client){
+      return client.database.from("cf_answers").insert({
+        question_id: QUIZ_BASE + idx,
+        room: roomOf(),
+        display_name: state.identity.nickname,
+        choice: c
+      }).select("id, question_id, display_name, choice, created_at");
+    }).then(unwrap);
+  }
+  function fetchQuizAnswers(){
+    return ensureClient().then(function(c){
+      return c.database.from("cf_answers")
+        .select("id, question_id, display_name, choice, created_at")
+        .eq("room", roomOf())
+        .gt("question_id", QUIZ_BASE - 1)
+        .order("id", {ascending:true})
+        .limit(500);
+    }).then(unwrap);
+  }
+
+  /* ---------------- 考勤签到（v1.7） ----------------
+     约束：本期不改云端表结构，因此考勤会话复用 cf_questions（靠 stem 哨兵区分），
+     签到记录复用 cf_answers（question_id = 该会话的行 id）。两者都不会新建表。 */
+  var ATT_MARK = "[考勤]";
+  var ATT_KINDS = { "in": "签到", "out": "签退" };
+  function isAttendanceRow(row){
+    return String((row && row.stem) || "").indexOf(ATT_MARK) === 0;
+  }
+  function attStemOf(cfg){
+    return ATT_MARK + " 第 " + cfg.week + " 周 " + (ATT_KINDS[cfg.kind] || ATT_KINDS["in"]);
+  }
+  /* 教师发布一个考勤窗口：week 周次、kind 签到/签退、minutes 窗口时长、可选 lat/lng/radius 地点范围 */
+  function publishAttendance(cfg){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师可发起考勤"));
+    var week = parseInt(cfg && cfg.week, 10);
+    if(!(week >= 1 && week <= 17)) return Promise.reject(new Error("周次须为 1–17"));
+    var kind = (cfg && cfg.kind === "out") ? "out" : "in";
+    var minutes = parseInt(cfg && cfg.minutes, 10);
+    if(!(minutes >= 1 && minutes <= 120)) return Promise.reject(new Error("签到时长须为 1–120 分钟"));
+    var radius = parseInt(cfg && cfg.radius, 10);
+    var hasLoc = !!(cfg && typeof cfg.lat === "number" && typeof cfg.lng === "number" &&
+      isFinite(cfg.lat) && isFinite(cfg.lng));
+    var conf = {
+      week: week, kind: kind, minutes: minutes,
+      lat: hasLoc ? Number(cfg.lat) : null,
+      lng: hasLoc ? Number(cfg.lng) : null,
+      radius: (radius >= 1 && radius <= 2000) ? radius : 100
+    };
+    var payload = {
+      room: roomOf(),
+      stem: attStemOf(conf),
+      options: JSON.stringify(conf),
+      answer_index: 0,
+      explanation: "考勤会话",
+      published: true,
+      updated_at: new Date().toISOString()
+    };
+    return ensureClient().then(function(c){
+      return c.database.from("cf_questions").insert(payload).select("id, stem, options, published, created_at");
+    }).then(unwrap);
+  }
+  /* 取考勤会话（含已结束的）：与题目列表同一张表，这里只留考勤行并解析出配置 */
+  function fetchAttendance(sinceId){
+    var n = parseInt(sinceId, 10) || 0;
+    return ensureClient().then(function(c){
+      return c.database.from("cf_questions")
+        .select("id, room, stem, options, published, created_at")
+        .eq("room", roomOf())
+        .eq("published", true)
+        .gt("id", n)
+        .order("id", {ascending:true})
+        .limit(100);
+    }).then(unwrap).then(function(rows){
+      return (rows || []).filter(isAttendanceRow).map(function(r){
+        var cfg = {};
+        try { cfg = JSON.parse(r.options) || {}; } catch(e){ cfg = {}; }
+        return { id: r.id, stem: r.stem, created_at: r.created_at, week: parseInt(cfg.week, 10), kind: cfg.kind === "out" ? "out" : "in",
+                 minutes: parseInt(cfg.minutes, 10) || 10, lat: cfg.lat, lng: cfg.lng, radius: parseInt(cfg.radius, 10) || 100 };
+      });
+    });
+  }
+  /* 学生签到：verified = true 表示定位校验通过；记录复用 cf_answers，choice 0 = 已校验 / 1 = 未校验 */
+  function signAttendance(sessionId, verified){
+    return submitAnswer(sessionId, verified ? 0 : 1);
+  }
+  function fetchSignRecords(sessionId){
+    return fetchAnswers(sessionId);
+  }
+
+  /* ---------------- 举手（v1.7） ----------------
+     复用 cf_danmaku：举手消息以哨兵开头，其他同学与教师都能从弹幕流里看到；不新增表。 */
+  var HAND_MARK = "[举手]";
+  function raiseHand(text){
+    var t = trim(text).slice(0, 60);
+    return sendDanmaku(HAND_MARK + (t ? " " + t : ""));
+  }
+  function isHandRow(row){
+    return String((row && row.content) || "").indexOf(HAND_MARK) === 0;
+  }
+  /* 把弹幕行拆成「举手」与「普通弹幕」两组；hand 里带上回答文本（可为空 = 只举手） */
+  function splitHands(rows){
+    var hands = [], normal = [];
+    (rows || []).forEach(function(r){
+      if(isHandRow(r)){
+        hands.push({
+          id: r.id, nickname: r.nickname, created_at: r.created_at, visible: r.visible !== false,
+          text: trim(String(r.content || "").slice(HAND_MARK.length))
+        });
+      } else {
+        normal.push(r);
+      }
+    });
+    return { hands: hands, normal: normal };
+  }
+
+  /* ---------------- 轮询调度 ---------------- */
+  /* A2：原实现用空 catch 吞掉全部异常，断网时界面无任何反馈。
+     现增加可选 onError 回调，把失败上报给调用方，由调用方限流提示并在连续失败时降级。 */
+  function poll(task, ms, onError){
+    var timer = null, stopped = false;
+    function run(){
+      if(stopped) return;
+      Promise.resolve().then(task).catch(function(err){
+        if(typeof onError === "function"){
+          try { onError(err); } catch(e){}
+        }
+      });
+    }
+    run();
+    timer = setInterval(run, ms || CFG.pollMs);
+    return function(){ stopped = true; clearInterval(timer); };
+  }
+
+  state.identity = loadIdentity();
+
+  window.ClassFlowCloud = {
+    config: CFG,
+    ready: ensureClient,
+    getIdentity: function(){ return state.identity; },
+    setIdentity: setIdentity,
+    clearIdentity: clearIdentity,
+    checkTeacherCode: checkTeacherCode,
+    sha256: sha256Hex,
+    sendDanmaku: sendDanmaku,
+    fetchDanmaku: fetchDanmaku,
+    hideDanmaku: hideDanmaku,
+    publishQuestion: publishQuestion,
+    fetchQuestions: fetchQuestions,
+    withdrawQuestion: withdrawQuestion,
+    submitAnswer: submitAnswer,
+    fetchAnswers: fetchAnswers,
+    quizBase: QUIZ_BASE,
+    submitQuizAnswer: submitQuizAnswer,
+    fetchQuizAnswers: fetchQuizAnswers,
+    attMark: ATT_MARK,
+    handMark: HAND_MARK,
+    publishAttendance: publishAttendance,
+    fetchAttendance: fetchAttendance,
+    signAttendance: signAttendance,
+    fetchSignRecords: fetchSignRecords,
+    raiseHand: raiseHand,
+    isHandRow: isHandRow,
+    splitHands: splitHands,
+    poll: poll
+  };
+})();

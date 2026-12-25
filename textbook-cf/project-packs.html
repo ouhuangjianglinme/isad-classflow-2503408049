@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>场景项目包 · 数字教材</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <div class="brand">《信息系统分析与设计》· 数字教材
+      <small>智能体实战主线 · 信息资源管理专业</small></div>
+    <nav>
+      <a href="index.html">门户</a>
+      <a href="ch01.html">第1章</a>
+      <a href="ch09.html">第9章</a>
+      <a href="pages/appendix.html">附录</a>
+    </nav>
+  </div>
+</header>
+
+<div class="doc">
+  <aside class="side">
+    <h4>本页目录</h4>
+    <a href="#intro">项目包说明</a>
+    <a href="#pack-a">A · 档案/政务知识问答</a>
+    <a href="#pack-b">B · 图书馆参考咨询</a>
+    <a href="#pack-c">C · 企业竞争情报</a>
+    <a href="#compare">三包对照</a>
+    <a href="#pick">怎么选</a>
+  </aside>
+
+  <main class="content">
+    <h1>场景项目包</h1>
+    <p class="progress-txt">三套贯穿九章的候选场景。选一套做到底，比每章换一个场景更能体会「需求变更如何传导」。</p>
+
+    <h2 class="part" id="intro">项目包说明</h2>
+    <p>每套项目包都按 <a href="lab-redesign.html">九类编号</a> 给出从 S- 到 U- 的完整交付链。三套的难度与侧重不同，学生按自身专业方向选择，也可以自拟等价场景——自拟场景需在第 1 章的 S- 交付物中说明为何等价。</p>
+    <div class="callout tip">💡 无论选哪套，第 2 章都要写清「权限前置」：哪些内容谁能看、谁能改、改不了怎么办。这是信息资源管理方向最容易漏也最容易被问倒的一点。</div>
+
+    <h2 class="part" id="pack-a">A · 档案 / 政务知识问答</h2>
+    <p><b>适用方向</b>：档案学、政务信息管理。<b>难度</b>：中。<b>核心矛盾</b>：同一份档案对不同职级的人可见范围不同。</p>
+    <table class="gtable">
+      <thead><tr><th>编号</th><th>交付物要点</th></tr></thead>
+      <tbody>
+        <tr><td>S-</td><td>问题界定：一次真实的档案利用申请如何被受理、批转、答复、回填工单</td></tr>
+        <tr><td>R-</td><td>功能需求：可溯源问答、权限前置、利用工单流转；验收按 AC 编号逐条可测</td></tr>
+        <tr><td>C-</td><td>系统边界：把「人工审批」明确划在系统之外或之内，二者的验收标准不同</td></tr>
+        <tr><td>F-</td><td>架构：检索层 + 权限过滤层 + 问答编排，权限过滤必须在检索之前</td></tr>
+        <tr><td>P-</td><td>知识库：档案著录条目与全文；提示词禁止在无依据时作答</td></tr>
+        <tr><td>M-</td><td>记忆：记录用户已查看过的档案与未完成的申请</td></tr>
+        <tr><td>W-</td><td>工作流：确认意图 → 权限校验 → 检索 → 组织答案 → 生成工单</td></tr>
+        <tr><td>T-</td><td>实现：低代码搭建，未授权命中时转入人工而非降级展示</td></tr>
+        <tr><td>U-</td><td>评测：越权命中率必须为 0；回答须给出档案出处</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="part" id="pack-b">B · 图书馆参考咨询</h2>
+    <p><b>适用方向</b>：图书馆学。<b>难度</b>：中。<b>核心矛盾</b>：咨询能在多大程度上自动关闭，何时必须转人工。</p>
+    <table class="gtable">
+      <thead><tr><th>编号</th><th>交付物要点</th></tr></thead>
+      <tbody>
+        <tr><td>S-</td><td>问题界定：读者咨询的类型分布与转人工阈值</td></tr>
+        <tr><td>R-</td><td>馆藏结构化查询、参考咨询转人工、咨询记录可追溯</td></tr>
+        <tr><td>C-</td><td>边界：借还、罚款等事务性操作是否纳入系统，建议划在系统外</td></tr>
+        <tr><td>F-</td><td>架构：馆藏数据库 + 咨询知识库 + 转人工通道</td></tr>
+        <tr><td>P-</td><td>知识库：书目数据与学科资源导航；提示词禁止编造馆藏号</td></tr>
+        <tr><td>M-</td><td>记忆：读者历史咨询与偏好学科</td></tr>
+        <tr><td>W-</td><td>工作流：意图识别 → 馆藏查询 → 能否答复判定 → 转人工</td></tr>
+        <tr><td>T-</td><td>实现：低代码应用，含咨询记录列表与转人工入口</td></tr>
+        <tr><td>U-</td><td>评测：编造馆藏号次数为 0；转人工判定需人工复核若干例</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="part" id="pack-c">C · 企业竞争情报与流程自动化</h2>
+    <p><b>适用方向</b>：信息资源管理、企业情报。<b>难度</b>：高。<b>核心矛盾</b>：定时采集的噪声控制与去重后的可信度评估。</p>
+    <table class="gtable">
+      <thead><tr><th>编号</th><th>交付物要点</th></tr></thead>
+      <tbody>
+        <tr><td>S-</td><td>问题界定：一条情报从采集到进入决策的完整链路</td></tr>
+        <tr><td>R-</td><td>定时采集、去重、结构化简报、表格与邮件联动</td></tr>
+        <tr><td>C-</td><td>边界：情报的「判断」由人做，系统只做「汇集与结构化」</td></tr>
+        <tr><td>F-</td><td>架构：采集器 + 去重规则 + 摘要生成 + 分发</td></tr>
+        <tr><td>P-</td><td>知识库：历史情报与企业画像；提示词要求标注来源与时间</td></tr>
+        <tr><td>M-</td><td>记忆：已推送过的条目，避免重复推送</td></tr>
+        <tr><td>W-</td><td>工作流：定时触发 → 抓取 → 去重 → 摘要 → 表格写入 → 邮件</td></tr>
+        <tr><td>T-</td><td>实现：低代码编排 + 表格联动；失败重试与幂等需说明</td></tr>
+        <tr><td>U-</td><td>评测：重复推送为 0；每条简报可回溯到原始出处</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="part" id="compare">三包对照</h2>
+    <table class="gtable">
+      <thead><tr><th>维度</th><th>A 档案/政务</th><th>B 图书馆</th><th>C 企业情报</th></tr></thead>
+      <tbody>
+        <tr><td>核心难点</td><td>权限前置</td><td>转人工判定</td><td>去重与幂等</td></tr>
+        <tr><td>知识库依赖</td><td>高</td><td>高</td><td>中</td></tr>
+        <tr><td>工作流复杂度</td><td>中</td><td>中</td><td>高</td></tr>
+        <tr><td>风险最集中处</td><td>越权命中</td><td>编造数据</td><td>噪声与重复</td></tr>
+        <tr><td>难度</td><td>中</td><td>中</td><td>高</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="part" id="pick">怎么选</h2>
+    <p>三条实用建议：</p>
+    <ul>
+      <li><b>看你能拿到什么语料</b>。项目包再好，拿不到真实语料就只能靠编，最后交付物站不住。优先选你手上有真实数据的场景。</li>
+      <li><b>看你想练什么能力</b>。想练权限与边界选 A；想练判定阈值选 B；想练编排与容错选 C。</li>
+      <li><b>别为「看起来高级」选 C</b>。C 包的定时采集与幂等在实际操作中最容易卡住，中后期返工成本高。</li>
+    </ul>
+
+    <p class="progress-txt">相关页面：<a href="lab-redesign.html">实验体系重构</a>、<a href="课程实验环境.html">课程实验环境</a>、<a href="pages/appendix.html#cases">附录 · 案例库</a>。</p>
+    <p class="progress-txt">说明：本页在原发放教材中缺失（章节导航指向它但文件不存在），由 2503408049 王妍佳按第 8 章与门户页引用处补写。</p>
+  </main>
+</div>
+
+<div id="termtip"></div>
+<script src="../app.js"></script>
+<script src="../classflow-cloud.js?v=1.7.1"></script>
+<script src="../classflow.js?v=1.7.1"></script>
+</body>
+</html>

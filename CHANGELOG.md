@@ -5,6 +5,36 @@
 
 ---
 
+## v1.8.1 — 2026-12-26（公开域名 CORS 排查、公开页降级与本机完整运行）
+
+### Added · 新增
+- `classflow-cloud.js` 新增只读 `probeCloud()`：探测 WorkBuddy 当前来源是否被 CORS 允许，标签页缓存 5 分钟，不写入业务表。
+- 公开页新增顶部提示条 `#cfCloudNotice` 与本机运行说明弹窗；提供「重试检测」，并在说明中给出仓库入口。
+- 新增 `启动本地站.bat`、`serve.cmd`、`serve.js`：Windows 一键启动本机完整版；自动尝试 `py -3` / `python` / `node`；只监听 `127.0.0.1:8021`。
+- 公开来源探测失败后，`openLiveEntry()`、`enterLive()`、`openTool()`、`startLiveSync()` 全部拦截；`noteLiveFail()` 识别 CORS 错误后停止重试。
+
+### Changed · 修改
+- 01–08、README、CHANGELOG、issue 同步补充“公开 Pages 只保证静态教材/练习/本地工具，完整云端互动必须在本机 localhost 运行”。
+- 07 文档把本地启动命令改为 `--bind 127.0.0.1`，删除“教师机 IP + `--bind 0.0.0.0`”作为云端可用路径的说法，并明确 IP 来源会被拒绝。
+- v1.8 章节中“公开 Pages 可验证全部云端功能”的表述已更正为本机 localhost 验证。
+
+### Fixed · 修复
+- 公开 GitHub Pages 上反复出现 `TypeError: Failed to fetch`：不再每 2 秒重试，改为一次提示并停止轮询。
+- 通过公共 CORS 代理绕过白名单的方案经测试不可行（代理需 API key、限流或不可用），未引入第三方代理。
+- 明确 WorkBuddy 允许来源只放行 `localhost`，不能用老师电脑 IP 访问；本机完整运行必须用 `http://localhost:8021`。
+
+### 测试
+- 公开来源模拟 2 组通过（只提示一次、点击互动/云端工具弹本机说明）。
+- 本机入口与 v1.8 工具/信号回归 37 项通过；既有 31 + 59 + 43 + 56 = 189 条断言通过。
+- `serve.js` 静态服务 200 验证通过；v1.8.1 不新增生产云端写入。
+
+### 已知限制（如实记录）
+- 公开 Pages 的云端互动仍需 WorkBuddy 应用所有者把 `https://ouhuangjianglinme.github.io` 加入允许来源后才能使用；学生端无法代改。
+- 老师电脑必须运行本站并使用 `http://localhost:8021`；使用 `http://电脑IP:8021` 或公开链接的云端工具仍会被 CORS 拦截。
+- 本机启动需要系统 PATH 中有 Python 3 或 Node.js 之一；两者都没有时按 `.bat` 提示安装 Python 3。
+
+---
+
 ## v1.8 — 2026-12-26（课堂互动增强：随机点名、词云、提问墙、抢答、计时、积分与表情反应）
 
 ### Added · 新增

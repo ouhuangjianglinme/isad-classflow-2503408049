@@ -39,16 +39,117 @@
            failCount:0, degraded:false, failToastAt:0, retryTimer:null,
            /* qs: 题目时间线（只留 id 与 created_at），用来划分弹幕名次的轮次
               dmRanks: 弹幕 id -> 本轮名次；qsReady: 题目时间线就绪的 Promise */
-           qs:[], qsReady:null, dmRanks:{}, dmSeen:{}, quizWarned:false},
+           qs:[], qsReady:null, dmRanks:{}, dmSeen:{}, quizWarned:false, pendingProbe:false},
     tools: {
       pickDrawn: [], pickSpinning: false, pickTimer: null,
       timerEndsAt: 0, timerDoneFor: 0, timerLocal: false,
       suppressEmoji: {}, notified: {},
       points: { quiz: [], attSession: null, attRecords: [], fetchedAt: 0, loading: null }
-    }
+    },
+    cloudBlocked: false,
+    cloudProbe: null,
+    cloudProbeDone: false,
+    cloudChecking: null,
+    cloudEntryPending: false,
+    cloudToolPending: false
   };
 
   function cloud(){ return window.ClassFlowCloud || null; }
+
+  /* ---------------- v1.8.1 公开域名 CORS 探测与提示 ---------------- */
+  function isLocalOrigin(){
+    var h = location.hostname;
+    return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+  }
+  function isCloudToolName(name){
+    return name === "wordcloud" || name === "questions" || name === "buzz" || name === "points" || name === "reactions";
+  }
+  function hideCloudBlockedNotice(){
+    var el = byId("cfCloudNotice");
+    if(el) el.hidden = true;
+  }
+  function showCloudBlockedNotice(){
+    if(isLocalOrigin()) return;
+    var el = byId("cfCloudNotice");
+    if(!el){
+      el = document.createElement("div");
+      el.id = "cfCloudNotice";
+      el.className = "cf-cloud-notice";
+      el.setAttribute("role", "status");
+      el.innerHTML =
+        '<div class="cf-cloud-notice-text"><b>云端互动需要在本机运行</b>：WorkBuddy 白名单只放行 <code>localhost</code>，当前公开域名被浏览器拦截。老师请下载仓库，在运行本站的电脑上双击 <code>启动本地站.bat</code>，再打开 <code>http://localhost:8021/textbook-cf/index.html</code>（不要用电脑 IP）。公开网址仍可看教材、做练习和本地工具。</div>' +
+        '<div class="cf-cloud-notice-actions"><a class="cf-cloud-notice-link" href="https://github.com/ouhuangjianglinme/isad-classflow-2503408049" target="_blank" rel="noopener">打开仓库</a>' +
+        '<button type="button" class="cf-cloud-notice-btn" id="cfCloudRetry">重试</button>' +
+        '<button type="button" class="cf-cloud-notice-close" id="cfCloudClose" aria-label="关闭提示">×</button></div>';
+      document.body.appendChild(el);
+      var retry = byId("cfCloudRetry"), close = byId("cfCloudClose");
+      if(retry) retry.addEventListener("click", function(){ retryCloud(); });
+      if(close) close.addEventListener("click", hideCloudBlockedNotice);
+    }
+    el.hidden = false;
+  }
+  function showCloudBlockedModal(){
+    if(isLocalOrigin()) return;
+    var body =
+      '<p class="cf-sub">当前页面来自公开域名，WorkBuddy 云端只允许 <code>http://localhost:8021</code> 这个来源；弹幕、考勤、答题、教师题目、词云、提问墙、抢答、计时、积分和表情反应会被浏览器拦截。</p>' +
+      '<ol class="cf-cloud-steps">' +
+      '<li>下载或打开本项目仓库。</li>' +
+      '<li>Windows：双击根目录 <code>启动本地站.bat</code>；Mac/Linux：在根目录执行 <code>python3 -m http.server 8021 --bind 127.0.0.1</code>。</li>' +
+      '<li>在<strong>运行本站的电脑</strong>上打开 <code>http://localhost:8021/textbook-cf/index.html</code>。</li>' +
+      '<li>不要用 <code>http://电脑IP:8021</code>，WorkBuddy 会按来源拒绝。</li>' +
+      '</ol>' +
+      '<p class="cf-sub">公开网址仍可看教材、做练习、随机点名/分组、本地弹幕。若老师能登录 WorkBuddy，也可以把 <code>https://ouhuangjianglinme.github.io</code> 加入应用的允许来源，公开站即可全功能。</p>';
+    var foot =
+      '<a class="cf-btn ghost" href="https://github.com/ouhuangjianglinme/isad-classflow-2503408049" target="_blank" rel="noopener">打开仓库</a>' +
+      '<button type="button" class="cf-btn ghost" data-cf-modal="cloudRetry">重试检测</button>' +
+      '<button type="button" class="cf-btn" data-cf-modal="close">知道了</button>';
+    openModal("云端互动需要在本机运行", body, foot);
+  }
+  function checkCloudAvailability(force){
+    if(!hasCloud() || !cloud().probeCloud){
+      state.cloudProbeDone = true;
+      state.cloudBlocked = false;
+      return Promise.resolve(false);
+    }
+    if(isLocalOrigin()){
+      state.cloudProbeDone = true;
+      state.cloudBlocked = false;
+      return Promise.resolve(false);
+    }
+    if(!force && state.cloudProbeDone) return Promise.resolve(state.cloudBlocked);
+    if(state.cloudChecking) return state.cloudChecking;
+    state.cloudChecking = cloud().probeCloud(force).then(function(res){
+      state.cloudChecking = null;
+      state.cloudProbeDone = true;
+      if(res && res.ok){
+        state.cloudBlocked = false;
+        hideCloudBlockedNotice();
+        if(force){
+          toast("云端连接已恢复");
+          if(liveIdentity()) startLiveSync(true);
+        }
+        return false;
+      }
+      state.cloudBlocked = true;
+      showCloudBlockedNotice();
+      stopLiveSync();
+      return true;
+    }).catch(function(){
+      state.cloudChecking = null;
+      state.cloudProbeDone = true;
+      state.cloudBlocked = true;
+      showCloudBlockedNotice();
+      stopLiveSync();
+      return true;
+    });
+    return state.cloudChecking;
+  }
+  function retryCloud(){
+    state.cloudProbeDone = false;
+    state.cloudBlocked = false;
+    state.cloudChecking = null;
+    checkCloudAvailability(true);
+  }
 
   /* ---------------- 通用工具 ---------------- */
   function esc(v){
@@ -678,6 +779,7 @@
       if(!b) return;
       var a = b.getAttribute("data-cf-modal");
       if(a === "close") closeModal();
+      else if(a === "cloudRetry") retryCloud();
       else if(a === "liveEnter") enterLive();
       else if(a === "liveSwitch"){ cloud().clearIdentity(); stopLiveSync(); closeModal(); openLiveEntry(); }
       else if(a === "livePublish"){
@@ -1168,6 +1270,19 @@
 
   function openLiveEntry(){
     if(!hasCloud()){ toast("互动模块未加载", "warn"); return; }
+    if(state.cloudBlocked){ showCloudBlockedModal(); return; }
+    if(!state.cloudProbeDone && (state.cloudChecking || state.cloudProbe)){
+      if(!state.cloudEntryPending){
+        state.cloudEntryPending = true;
+        var p = state.cloudChecking || state.cloudProbe;
+        p.then(function(){
+          state.cloudEntryPending = false;
+          if(state.cloudBlocked) showCloudBlockedModal();
+          else openLiveEntry();
+        });
+      }
+      return;
+    }
     var id = liveIdentity();
     if(id){ openLivePanel(); return; }
     var body =
@@ -1189,6 +1304,7 @@
     role.addEventListener("change", function(){ byId("cfTeacherGate").hidden = role.value !== "teacher"; });
   }
   function enterLive(){
+    if(state.cloudBlocked){ showCloudBlockedModal(); return; }
     var role = byId("cfLiveRole").value;
     var room = byId("cfLiveRoom").value.trim() || personalRoom();
     var name = byId("cfLiveName").value.trim();
@@ -1225,6 +1341,15 @@
   /* A2：连续失败达到阈值后降级——停止轮询（不再空转），15 秒后单次重试；
      页面重新可见时也会立刻补拉一次。提示受 10 秒节流，避免刷屏。 */
   function noteLiveFail(err){
+    var msg = "";
+    try { msg = String((err && (err.message || err.code || err)) || ""); } catch(e){}
+    if(/failed to fetch|networkerror|load failed|cors|fetch failed/i.test(msg)){
+      state.cloudBlocked = true;
+      state.cloudProbeDone = true;
+      stopLiveSync();
+      showCloudBlockedNotice();
+      return;
+    }
     var s = state.live;
     s.failCount = (s.failCount || 0) + 1;
     if(s.failCount < LIVE_FAIL_LIMIT || s.degraded) return;
@@ -1242,6 +1367,18 @@
     }
   }
   function startLiveSync(resetCursor){
+    if(state.cloudBlocked) return;
+    if(!state.cloudProbeDone && (state.cloudChecking || state.cloudProbe)){
+      if(!state.live.pendingProbe){
+        state.live.pendingProbe = true;
+        var p = state.cloudChecking || state.cloudProbe;
+        p.then(function(){
+          state.live.pendingProbe = false;
+          if(!state.cloudBlocked) startLiveSync(resetCursor);
+        });
+      }
+      return;
+    }
     stopLiveSync();
     var id = liveIdentity();
     if(!id || !hasCloud()) return;
@@ -2265,8 +2402,23 @@
   }
   function openTool(name){
     if(!name) return openToolbox();
+    if(isCloudToolName(name)){
+      if(state.cloudBlocked){ showCloudBlockedModal(); return; }
+      if(!state.cloudProbeDone && (state.cloudChecking || state.cloudProbe)){
+        if(!state.cloudToolPending){
+          state.cloudToolPending = true;
+          var p = state.cloudChecking || state.cloudProbe;
+          p.then(function(){
+            state.cloudToolPending = false;
+            if(state.cloudBlocked) showCloudBlockedModal();
+            else openTool(name);
+          });
+        }
+        return;
+      }
+    }
     var id = liveIdentity();
-    if((name === "wordcloud" || name === "questions" || name === "buzz" || name === "points" || name === "reactions") && !id){
+    if(isCloudToolName(name) && !id){
       toast("请先进入课堂（点「互动」）", "warn");
       return openLiveEntry();
     }
@@ -3139,6 +3291,9 @@
     else loadFromRepo(true).catch(function(){});
     initDock();
     setInterval(updateTimerDisplays, 500);
+    if(cloud() && !isLocalOrigin() && cloud().probeCloud){
+      state.cloudProbe = checkCloudAvailability(false);
+    }
     if(cloud() && cloud().getIdentity()){
       cloud().ready().then(function(){ startLiveSync(true); }).catch(function(){});
     }

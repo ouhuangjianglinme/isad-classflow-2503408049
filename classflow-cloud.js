@@ -64,6 +64,48 @@
     return state.readyPromise;
   }
 
+  /* v1.8.1：WorkBuddy 的 CORS 白名单只放行 localhost。
+     公开域名若未登记，浏览器会在预检阶段直接失败（TypeError: Failed to fetch）。
+     这里用一个只读、极小的请求探测当前来源是否被云端允许；结果按标签页缓存 5 分钟，
+     失败时由界面给出“本机运行”说明，而不是每 2 秒重复报错。 */
+  var PROBE_KEY = "isad_classflow_cloud_probe_v1";
+  var PROBE_TTL = 5 * 60 * 1000;
+  var probePromise = null;
+  function readProbeCache(){
+    try {
+      var raw = sessionStorage.getItem(PROBE_KEY);
+      if(!raw) return null;
+      var o = JSON.parse(raw);
+      if(o && typeof o.ok === "boolean" && Date.now() - (o.at || 0) < PROBE_TTL) return o;
+    } catch(e){}
+    return null;
+  }
+  function writeProbeCache(ok){
+    try { sessionStorage.setItem(PROBE_KEY, JSON.stringify({ ok: !!ok, at: Date.now() })); } catch(e){}
+  }
+  function probeCloud(force){
+    var cached = readProbeCache();
+    if(!force && cached) return Promise.resolve({ ok: cached.ok, status: cached.ok ? 200 : 0, cached: true });
+    if(probePromise) return probePromise;
+    var url = CFG.endpoint + "/.cloud/database/rest/cf_danmaku?select=id&limit=1";
+    probePromise = fetch(url, {
+      method: "GET",
+      headers: { "x-wb-webapp-access-key": CFG.publishableKey },
+      cache: "no-store"
+    }).then(function(resp){
+      var ok = !!resp.ok;
+      writeProbeCache(ok);
+      return { ok: ok, status: resp.status };
+    }).catch(function(err){
+      writeProbeCache(false);
+      return { ok: false, status: 0, error: String(err && err.message || err) };
+    }).then(function(res){
+      probePromise = null;
+      return res;
+    });
+    return probePromise;
+  }
+
   function unwrap(res){
     if(res && res.error) throw new Error(res.error.message || "云端请求失败");
     return (res && res.data) || [];
@@ -603,6 +645,7 @@
   window.ClassFlowCloud = {
     config: CFG,
     ready: ensureClient,
+    probeCloud: probeCloud,
     getIdentity: function(){ return state.identity; },
     setIdentity: setIdentity,
     clearIdentity: clearIdentity,

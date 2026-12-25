@@ -717,3 +717,26 @@ body.cf-lock{overflow:hidden}
   .cf-timer-big{font-size:42px}
   .cf-points-form .cf-field,.cf-group-form .cf-field,.cf-wc-form .cf-field{flex:1 1 100%}
 }
+
+/* ===========================================================
+   v1.8.1 公开域名 CORS 提示（WorkBuddy 白名单只放行 localhost）
+   =========================================================== */
+.cf-cloud-notice{position:fixed;left:0;right:0;top:0;z-index:9450;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 18px;background:#fff7e6;border-bottom:2px solid var(--gold);color:var(--dark);font-size:13px;line-height:1.65;box-shadow:0 8px 22px rgba(14,47,58,.16)}
+.cf-cloud-notice[hidden]{display:none !important}
+.cf-cloud-notice-text{flex:1;min-width:260px}
+.cf-cloud-notice-text b{color:var(--dark)}
+.cf-cloud-notice-text code{background:#fff;border:1px solid #f0d9a8;border-radius:6px;padding:1px 5px;font-family:Consolas,"Courier New",monospace;font-size:12px;white-space:nowrap}
+.cf-cloud-notice-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.cf-cloud-notice-link{color:var(--teal);font-weight:700;text-decoration:none;font-size:12px}
+.cf-cloud-notice-link:hover{text-decoration:underline}
+.cf-cloud-notice-btn{border:1px solid #e3c27a;background:#fff;color:var(--dark);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:700;cursor:pointer}
+.cf-cloud-notice-btn:hover{background:#fffdf7}
+.cf-cloud-notice-close{border:0;background:transparent;color:var(--mute);font-size:20px;line-height:1;cursor:pointer;padding:0 2px}
+.cf-cloud-notice-close:hover{color:var(--dark)}
+.cf-cloud-steps{margin:8px 0 12px 22px;padding:0;color:var(--ink);font-size:14px;line-height:1.8}
+.cf-cloud-steps li{margin:4px 0}
+.cf-cloud-steps code,.cf-cloud-modal code{background:#f2f7f8;border:1px solid var(--line);border-radius:6px;padding:1px 5px;font-family:Consolas,"Courier New",monospace;font-size:12px;word-break:break-all}
+@media (max-width:640px){
+  .cf-cloud-notice{padding:8px 12px;font-size:12px}
+  .cf-cloud-notice-actions{width:100%;justify-content:flex-end}
+}

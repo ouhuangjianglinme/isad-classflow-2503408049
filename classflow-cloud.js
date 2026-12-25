@@ -1,7 +1,7 @@
 /* ===========================================================
    ClassFlow Cloud · 师生双向互动数据层
    依赖：vendor/workbuddy-cloud-sdk.global.js（本地内置，CDN 兜底）
-   说明：云端 SDK 不提供实时订阅，采用 2 秒轮询实现秒级同步。
+   说明：云端 SDK 不提供实时订阅，采用 2 秒轮询实现秒级同步。v1.8 起新增互动复用 cf_danmaku 的哨兵消息，不新增云端表。
    身份：课堂号 + 昵称；教师需口令，仅用于 UI 角色区分。
    =========================================================== */
 (function(){
@@ -198,7 +198,7 @@
         .eq("room", roomOf())
         .gt("id", n)
         .order("id", {ascending:true})
-        .limit(Math.min(parseInt(limit, 10) || 50, 100));
+        .limit(Math.min(parseInt(limit, 10) || 100, 500));
       return q;
     }).then(unwrap);
   }
@@ -383,19 +383,201 @@
     return String((row && row.content) || "").indexOf(HAND_MARK) === 0;
   }
   /* 把弹幕行拆成「举手」与「普通弹幕」两组；hand 里带上回答文本（可为空 = 只举手） */
-  function splitHands(rows){
-    var hands = [], normal = [];
-    (rows || []).forEach(function(r){
-      if(isHandRow(r)){
-        hands.push({
-          id: r.id, nickname: r.nickname, created_at: r.created_at, visible: r.visible !== false,
-          text: trim(String(r.content || "").slice(HAND_MARK.length))
-        });
+  /* ---------------- 互动增强（v1.8） ----------------
+     约定：新增互动继续复用 cf_danmaku，用内容前缀区分消息类型，不新增云端表。
+     教师/学生角色校验仍是前端校验，不构成服务端鉴权。 */
+  var WORD_START = "[词云题]", WORD_ANSWER = "[词云答]", WORD_END = "[词云结束]";
+  var REACTION = "[反应]";
+  var QUESTION = "[提问]", ANON_QUESTION = "[匿名提问]", UPVOTE = "[顶]", ANSWERED = "[已答]";
+  var BUZZ_START = "[抢答开始]", BUZZ = "[抢答]", BUZZ_END = "[抢答结束]";
+  var TIMER = "[计时]";
+  var POINT_ADJ = "[加分]";
+  var BOARD = "[积分榜]";
+  var REACTION_EMOJIS = ["👍", "❤️", "😂", "🎉", "🔥", "👏", "🤔", "😮"];
+
+  function startsWith(v, p){ return String(v == null ? "" : v).indexOf(p) === 0; }
+  function parseAfter(row, mark){ return trim(String((row && row.content) || "").slice(mark.length)); }
+  function metaKind(row){
+    var c = String((row && row.content) || "");
+    if(startsWith(c, HAND_MARK)) return "hand";
+    if(startsWith(c, WORD_START)) return "wordStart";
+    if(startsWith(c, WORD_ANSWER)) return "wordAnswer";
+    if(startsWith(c, WORD_END)) return "wordEnd";
+    if(startsWith(c, REACTION)) return "reaction";
+    if(startsWith(c, ANON_QUESTION)) return "anonQuestion";
+    if(startsWith(c, QUESTION)) return "question";
+    if(startsWith(c, UPVOTE)) return "upvote";
+    if(startsWith(c, ANSWERED)) return "answered";
+    if(startsWith(c, BUZZ_START)) return "buzzStart";
+    if(startsWith(c, BUZZ)) return "buzz";
+    if(startsWith(c, BUZZ_END)) return "buzzEnd";
+    if(startsWith(c, TIMER)) return "timer";
+    if(startsWith(c, POINT_ADJ)) return "point";
+    if(startsWith(c, BOARD)) return "board";
+    return "";
+  }
+  function isMetaRow(row){ return !!metaKind(row); }
+  function isNormalDanmaku(row){ return !isMetaRow(row); }
+
+  function classifyDanmaku(rows){
+    var out = { normal: [], hands: [], wordPrompts: [], wordAnswers: [], wordEnds: [],
+                questions: [], upvotes: [], answered: [], buzzStarts: [], buzz: [], buzzEnds: [],
+                reactions: [], timers: [], points: [], boards: [] };
+    var sorted = (rows || []).slice().sort(function(a, b){ return (a.id || 0) - (b.id || 0); });
+    sorted.forEach(function(r){
+      var kind = metaKind(r);
+      var c = String((r && r.content) || "");
+      if(!kind){ out.normal.push(r); return; }
+      if(kind === "hand"){
+        out.hands.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          visible: r.visible !== false, text: trim(c.slice(HAND_MARK.length)) });
+      } else if(kind === "wordStart"){
+        out.wordPrompts.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          text: parseAfter(r, WORD_START) });
+      } else if(kind === "wordAnswer"){
+        out.wordAnswers.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          word: parseAfter(r, WORD_ANSWER) });
+      } else if(kind === "wordEnd"){
+        out.wordEnds.push({ id: r.id, nickname: r.nickname, created_at: r.created_at });
+      } else if(kind === "reaction"){
+        var rest = parseAfter(r, REACTION).split(/\s+/);
+        out.reactions.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          emoji: rest[0] || "", targetId: parseInt(rest[1], 10) || 0 });
+      } else if(kind === "question" || kind === "anonQuestion"){
+        out.questions.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          visible: r.visible !== false, anonymous: kind === "anonQuestion",
+          text: parseAfter(r, kind === "anonQuestion" ? ANON_QUESTION : QUESTION) });
+      } else if(kind === "upvote"){
+        out.upvotes.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          questionId: parseInt(parseAfter(r, UPVOTE), 10) || 0 });
+      } else if(kind === "answered"){
+        out.answered.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          questionId: parseInt(parseAfter(r, ANSWERED), 10) || 0 });
+      } else if(kind === "buzzStart"){
+        out.buzzStarts.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          roundId: parseAfter(r, BUZZ_START) });
+      } else if(kind === "buzz"){
+        out.buzz.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          roundId: parseAfter(r, BUZZ) });
+      } else if(kind === "buzzEnd"){
+        out.buzzEnds.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          roundId: parseAfter(r, BUZZ_END) });
+      } else if(kind === "timer"){
+        out.timers.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          endsAt: parseInt(parseAfter(r, TIMER), 10) || 0 });
+      } else if(kind === "point"){
+        var p = {};
+        try { p = JSON.parse(parseAfter(r, POINT_ADJ)) || {}; } catch(e){ p = {}; }
+        out.points.push({ id: r.id, nickname: r.nickname, created_at: r.created_at,
+          name: trim(p.n || p.name || ""), delta: parseInt(p.d, 10) || 0, reason: trim(p.r || p.reason || "") });
+      } else if(kind === "board"){
+        var b = {};
+        try { b = JSON.parse(parseAfter(r, BOARD)) || {}; } catch(e){ b = {}; }
+        out.boards.push({ id: r.id, nickname: r.nickname, created_at: r.created_at, data: b });
       } else {
-        normal.push(r);
+        out.normal.push(r);
       }
     });
-    return { hands: hands, normal: normal };
+    return out;
+  }
+  /* 兼容旧接口：现在 splitHands 也返回全部信号分类结果，normal 里不再混入任何哨兵消息 */
+  function splitHands(rows){ return classifyDanmaku(rows); }
+
+  function teacherOnly(action){
+    if(!state.identity) return new Error("请先进入课堂");
+    if(state.identity.role !== "teacher") return new Error("仅教师可" + action);
+    return null;
+  }
+  function insertDanmakuRaw(content, nicknameOverride){
+    var id = state.identity;
+    if(!id) return Promise.reject(new Error("请先进入课堂"));
+    var text = trim(content).slice(0, 200);
+    if(!text) return Promise.reject(new Error("消息内容不能为空"));
+    return ensureClient().then(function(c){
+      return c.database.from("cf_danmaku").insert({
+        room: id.room, content: text, nickname: nicknameOverride || id.nickname, visible: true
+      }).select("id, content, nickname, created_at");
+    }).then(unwrap);
+  }
+  function sendWordCloudStart(prompt){
+    var e = teacherOnly("发起词云"); if(e) return Promise.reject(e);
+    var t = trim(prompt).slice(0, 80);
+    if(!t) return Promise.reject(new Error("词云题目不能为空"));
+    return insertDanmakuRaw(WORD_START + " " + t);
+  }
+  function sendWordCloudAnswer(word){
+    var w = trim(word).slice(0, 24);
+    if(!w) return Promise.reject(new Error("请输入一个关键词"));
+    return insertDanmakuRaw(WORD_ANSWER + " " + w);
+  }
+  function sendWordCloudEnd(){
+    var e = teacherOnly("结束词云"); if(e) return Promise.reject(e);
+    return insertDanmakuRaw(WORD_END);
+  }
+  function sendReaction(emoji, targetId){
+    if(REACTION_EMOJIS.indexOf(emoji) < 0) return Promise.reject(new Error("不支持的表情"));
+    var tid = parseInt(targetId, 10) || 0;
+    return insertDanmakuRaw(REACTION + " " + emoji + " " + tid);
+  }
+  function sendQuestion(text, anonymous){
+    var t = trim(text).slice(0, 160);
+    if(!t) return Promise.reject(new Error("问题不能为空"));
+    var mark = anonymous ? ANON_QUESTION : QUESTION;
+    return insertDanmakuRaw(mark + " " + t, anonymous ? "匿名同学" : null);
+  }
+  function upvoteQuestion(id){
+    var qid = parseInt(id, 10) || 0;
+    if(!qid) return Promise.reject(new Error("问题编号无效"));
+    return insertDanmakuRaw(UPVOTE + " " + qid);
+  }
+  function markAnswered(id){
+    var e = teacherOnly("标记已答"); if(e) return Promise.reject(e);
+    var qid = parseInt(id, 10) || 0;
+    if(!qid) return Promise.reject(new Error("问题编号无效"));
+    return insertDanmakuRaw(ANSWERED + " " + qid);
+  }
+  function sendBuzzStart(roundId){
+    var e = teacherOnly("开始抢答"); if(e) return Promise.reject(e);
+    var rid = trim(roundId).slice(0, 24);
+    if(!rid) return Promise.reject(new Error("抢答轮次无效"));
+    return insertDanmakuRaw(BUZZ_START + " " + rid);
+  }
+  function sendBuzz(roundId){
+    var rid = trim(roundId).slice(0, 24);
+    if(!rid) return Promise.reject(new Error("抢答轮次无效"));
+    return insertDanmakuRaw(BUZZ + " " + rid);
+  }
+  function sendBuzzEnd(roundId){
+    var e = teacherOnly("结束抢答"); if(e) return Promise.reject(e);
+    var rid = trim(roundId).slice(0, 24);
+    if(!rid) return Promise.reject(new Error("抢答轮次无效"));
+    return insertDanmakuRaw(BUZZ_END + " " + rid);
+  }
+  function sendTimer(endsAt){
+    var e = teacherOnly("控制计时器"); if(e) return Promise.reject(e);
+    return insertDanmakuRaw(TIMER + " " + (parseInt(endsAt, 10) || 0));
+  }
+  function adjustPoints(name, delta, reason){
+    var e = teacherOnly("调整积分"); if(e) return Promise.reject(e);
+    var n = trim(name).slice(0, 30), d = parseInt(delta, 10);
+    if(!n) return Promise.reject(new Error("请输入学生姓名"));
+    if(!(d >= -50 && d <= 50) || d === 0) return Promise.reject(new Error("加减分须在 -50 到 50 之间且不能为 0"));
+    var payload = { n: n, d: d, r: trim(reason).slice(0, 40) };
+    return insertDanmakuRaw(POINT_ADJ + " " + JSON.stringify(payload));
+  }
+  function publishBoard(data){
+    var e = teacherOnly("公布积分榜"); if(e) return Promise.reject(e);
+    return insertDanmakuRaw(BOARD + " " + JSON.stringify(data || {}));
+  }
+  function fetchLatestDanmaku(limit){
+    var lim = Math.min(parseInt(limit, 10) || 200, 500);
+    return ensureClient().then(function(c){
+      return c.database.from("cf_danmaku")
+        .select("id, room, content, nickname, visible, created_at")
+        .eq("room", roomOf())
+        .order("id", {ascending:false})
+        .limit(lim);
+    }).then(unwrap).then(function(rows){ return (rows || []).reverse(); });
   }
 
   /* ---------------- 轮询调度 ---------------- */
@@ -446,6 +628,25 @@
     raiseHand: raiseHand,
     isHandRow: isHandRow,
     splitHands: splitHands,
+    classifyDanmaku: classifyDanmaku,
+    isMetaRow: isMetaRow,
+    isNormalDanmaku: isNormalDanmaku,
+    metaKind: metaKind,
+    reactionEmojis: REACTION_EMOJIS,
+    sendWordCloudStart: sendWordCloudStart,
+    sendWordCloudAnswer: sendWordCloudAnswer,
+    sendWordCloudEnd: sendWordCloudEnd,
+    sendReaction: sendReaction,
+    sendQuestion: sendQuestion,
+    upvoteQuestion: upvoteQuestion,
+    markAnswered: markAnswered,
+    sendBuzzStart: sendBuzzStart,
+    sendBuzz: sendBuzz,
+    sendBuzzEnd: sendBuzzEnd,
+    sendTimer: sendTimer,
+    adjustPoints: adjustPoints,
+    publishBoard: publishBoard,
+    fetchLatestDanmaku: fetchLatestDanmaku,
     poll: poll
   };
 })();

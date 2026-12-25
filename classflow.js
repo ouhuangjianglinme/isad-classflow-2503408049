@@ -1,6 +1,6 @@
 /* ===========================================================
    ClassFlow · 《信息系统分析与设计》课堂悬浮条
-   功能：名单导入 / 考勤状态标记 / 选课名单.json 生成 · 弹幕 · 练习入口
+   功能：名单导入 / 考勤状态标记 / 选课名单.json 生成 · 弹幕 · 练习入口 · v1.8 互动工具箱（点名/词云/提问墙/抢答/计时/积分/表情反应）
    依赖：无（原生 JS）；样式见 style.css 末尾 ClassFlow 段
    =========================================================== */
 (function(){
@@ -39,7 +39,13 @@
            failCount:0, degraded:false, failToastAt:0, retryTimer:null,
            /* qs: 题目时间线（只留 id 与 created_at），用来划分弹幕名次的轮次
               dmRanks: 弹幕 id -> 本轮名次；qsReady: 题目时间线就绪的 Promise */
-           qs:[], qsReady:null, dmRanks:{}, dmSeen:{}, quizWarned:false}
+           qs:[], qsReady:null, dmRanks:{}, dmSeen:{}, quizWarned:false},
+    tools: {
+      pickDrawn: [], pickSpinning: false, pickTimer: null,
+      timerEndsAt: 0, timerDoneFor: 0, timerLocal: false,
+      suppressEmoji: {}, notified: {},
+      points: { quiz: [], attSession: null, attRecords: [], fetchedAt: 0, loading: null }
+    }
   };
 
   function cloud(){ return window.ClassFlowCloud || null; }
@@ -591,6 +597,7 @@
       '<div class="cf-tools" id="cfTools" hidden>' +
         '<button type="button" class="cf-tool" data-cf="roster"><span class="cf-ico">名</span><span>名单</span></button>' +
         '<button type="button" class="cf-tool" data-cf="live"><span class="cf-ico">互</span><span>互动</span></button>' +
+        '<button type="button" class="cf-tool" data-cf="tools"><span class="cf-ico">具</span><span>工具</span></button>' +
         '<button type="button" class="cf-tool" data-cf="danmaku" aria-pressed="false"><span class="cf-ico">弹</span><span>弹幕</span></button>' +
         '<button type="button" class="cf-tool" data-cf="practice"><span class="cf-ico">练</span><span>练习</span></button>' +
         '<button type="button" class="cf-tool" data-cf="export" title="上传到线上仓库（GitHub）"><span class="cf-ico">云</span><span>上传</span></button>' +
@@ -623,6 +630,7 @@
       var action = btn.getAttribute("data-cf");
       if(action === "roster"){ hasRoster() ? openRoster() : openImport(); }
       else if(action === "live") openLiveEntry();
+      else if(action === "tools") openToolbox();
       else if(action === "danmaku") toggleDanmaku(btn);
       else if(action === "practice") openPractice();
       else if(action === "export") openUploadModal();
@@ -692,6 +700,30 @@
       else if(a === "attScore") openAttScore();
       else if(a === "attSign") attSign();
       else if(a === "handUp") handUp();
+      else if(a === "tools") openToolbox();
+      else if(a === "liveOpen") openLiveEntry();
+      else if(a.indexOf("tool:") === 0) openTool(a.slice(5));
+      else if(a.indexOf("react:") === 0){
+        var rp = a.split(":");
+        sendReactionFromUi(rp[1], rp[2] || 0);
+      }
+      else if(a === "pickStart") pickStart();
+      else if(a === "pickReset") pickReset();
+      else if(a === "groupStart") groupStart();
+      else if(a === "wcStart") wcStart();
+      else if(a === "wcEnd") wcEnd();
+      else if(a === "wcSubmit") wcSubmit();
+      else if(a === "qAsk") qAsk();
+      else if(a.indexOf("qUpvote:") === 0) qUpvote(a.slice(8));
+      else if(a.indexOf("qAnswered:") === 0) qAnswered(a.slice(10));
+      else if(a.indexOf("qHide:") === 0) qHide(a.slice(6));
+      else if(a === "buzzStart") buzzStart();
+      else if(a === "buzzEnd") buzzEnd();
+      else if(a === "buzzNow") buzzNow();
+      else if(a.indexOf("timerStart:") === 0) timerStart(a.slice(11));
+      else if(a === "timerStop") timerStop();
+      else if(a === "pointsRefresh") pointsRefresh();
+      else if(a === "pointsAdjust") pointsAdjust();
       else if(a === "liveBack") openTeacherPanel(liveIdentity());
       else if(a === "save") openUploadModal();
       else if(a === "doUpload") performUpload();
@@ -1234,6 +1266,7 @@
       }).then(function(rows){
         noteLiveOk();
         if(!rows.length) return;
+        var wasEmpty = !state.live.lastDm;
         rows.forEach(function(r){
           state.live.lastDm = Math.max(state.live.lastDm, r.id);
           if(!state.live.dmSeen[r.id]){ state.live.dmSeen[r.id] = true; state.live.dmList.push(r); }
@@ -1243,6 +1276,7 @@
         var ownRanks = [];
         rows.forEach(function(r){
           if(r.visible === false) return;
+          if(cloud().isMetaRow && cloud().isMetaRow(r)) return;
           if(id.role === "student" && r.nickname === id.nickname){ ownRanks.push(state.live.dmRanks[r.id]); return; }
           shoot(r.content, state.live.dmRanks[r.id]);
         });
@@ -1253,6 +1287,8 @@
         }
         if(id.role === "teacher") refreshTeacherList();
         renderHands();
+        maybeNotifySignals(rows, wasEmpty);
+        refreshSignalPanels();
       });
     }, null, noteLiveFail);
     state.live.qStop = cloud().poll(function(){
@@ -1280,18 +1316,19 @@
     if(!m || m.hidden) return;
     var box = byId("cfLiveDmList");
     if(box){
-      Promise.resolve(state.live.qsReady).then(function(){ return cloud().fetchDanmaku(0, 100); }).then(function(rows){
-        var ranks = rankDanmaku(rows, state.live.qs);
-        box.innerHTML = rows.length ? rows.slice().reverse().map(function(r){
-          var rank = ranks[r.id];
-          var badge = (rank >= 1 && rank <= RANK_TOP)
-            ? '<span class="cf-dm-rank-badge cf-dm-rank-bg' + rank + '" title="本轮第 ' + rank + ' 名">' + rank + "</span>" : "";
-          return '<div class="cf-dm-row">' + badge + '<span class="cf-dm-nick">' + esc(r.nickname) + "</span>" +
-            '<span class="cf-dm-text' + rankClass(rank) + '">' + esc(r.content) + "</span>" +
-            (r.visible !== false ? '<button type="button" class="cf-dm-hide" data-hide="' + r.id + '">隐藏</button>' : '<span class="cf-dm-hidden">已隐藏</span>') +
-            "</div>";
-        }).join("") : '<div class="cf-empty">暂无弹幕</div>';
-      }).catch(function(){});
+      var sig = signalData();
+      var rows = (sig && sig.normal) ? sig.normal : [];
+      var ranks = rankDanmaku(rows, state.live.qs);
+      box.innerHTML = rows.length ? rows.slice(-200).reverse().map(function(r){
+        var rank = ranks[r.id];
+        var badge = (rank >= 1 && rank <= RANK_TOP)
+          ? '<span class="cf-dm-rank-badge cf-dm-rank-bg' + rank + '" title="本轮第 ' + rank + ' 名">' + rank + "</span>" : "";
+        return '<div class="cf-dm-row">' + badge + '<span class="cf-dm-nick">' + esc(r.nickname) + "</span>" +
+          '<span class="cf-dm-text' + rankClass(rank) + '">' + esc(r.content) + "</span>" +
+          '<span class="cf-dm-reacts">' + reactionCountHtml(r.id, 2) + "</span>" +
+          (r.visible !== false ? '<button type="button" class="cf-dm-hide" data-hide="' + r.id + '">隐藏</button>' : '<span class="cf-dm-hidden">已隐藏</span>') +
+          "</div>";
+      }).join("") : '<div class="cf-empty">暂无弹幕</div>';
     }
     var qbox = byId("cfLiveQuestionList");
     if(qbox){
@@ -1645,7 +1682,10 @@
   function openTeacherPanel(id){
     var body =
       '<div class="cf-live-head"><span class="cf-badge teacher">教师端</span> 课堂 ' + esc(id.room || cloud().config.defaultRoom) + ' · ' + esc(id.nickname) +
-      ' <button type="button" class="cf-btn ghost" data-cf-modal="liveSwitch">切换身份</button></div>' +
+      ' <button type="button" class="cf-btn ghost" data-cf-modal="liveSwitch">切换身份</button>' +
+      ' <button type="button" class="cf-btn ghost" data-cf-modal="tools">更多工具</button></div>' +
+      '<h4 class="cf-h4">表情反应<span class="cf-h4-note">点一个表情，全班出现表情雨；弹幕列表里也能看到点赞数</span></h4>' +
+      reactionBarHtml(0) +
       '<h4 class="cf-h4">考勤签到<span class="cf-h4-note">教师设定时间段；本周 1 分 = 签到 0.5 + 签退 0.5，17 周满分 17 分</span></h4>' +
       '<div class="cf-att-form">' +
       '<label class="cf-field"><span>周次</span><select id="cfAttWeek">' +
@@ -1678,6 +1718,7 @@
     refreshTeacherList();
     refreshTeacherAtt();
     renderHands();
+    refreshSignalPanels();
     /* 按钮文案跟着类型走，否则选了「签退」还写着「开始签到」，教师找不到该点哪个 */
     var kindSel = byId("cfAttKind"), pubBtn = byId("cfAttPublish");
     if(kindSel && pubBtn){
@@ -1735,7 +1776,10 @@
   function openStudentPanel(id){
     var body =
       '<div class="cf-live-head"><span class="cf-badge">学生端</span> 课堂 ' + esc(id.room || cloud().config.defaultRoom) + ' · ' + esc(id.nickname) +
-      ' <button type="button" class="cf-btn ghost" data-cf-modal="liveSwitch">切换身份</button></div>' +
+      ' <button type="button" class="cf-btn ghost" data-cf-modal="liveSwitch">切换身份</button>' +
+      ' <button type="button" class="cf-btn ghost" data-cf-modal="tools">更多工具</button></div>' +
+      '<h4 class="cf-h4">表情反应<span class="cf-h4-note">点一个表情，全班出现表情雨</span></h4>' +
+      reactionBarHtml(0) +
       '<h4 class="cf-h4">当前题目</h4><div id="cfLiveQuestion" class="cf-q-card"><div class="cf-empty">等待教师发布题目…</div></div>' +
       '<h4 class="cf-h4">考勤签到<span class="cf-h4-note">教师设定时间段后，在窗口内点签到 / 签退</span></h4>' +
       '<div id="cfLiveAtt" class="cf-live-list"><div class="cf-empty">等待教师发起考勤…</div></div>' +
@@ -1745,12 +1789,15 @@
       '<div id="cfLiveHandList" class="cf-live-list"><div class="cf-empty">暂无同学举手</div></div>' +
       '<label class="cf-field"><span>发送弹幕到教师端</span><input id="cfLiveDmText" type="text" maxlength="200" placeholder="输入弹幕，回车发送"></label>' +
       '<button type="button" class="cf-btn" data-cf-modal="liveSend">发送弹幕</button>' +
+      '<h4 class="cf-h4">最近弹幕<span class="cf-h4-note">给同学点赞 / 喜欢</span></h4>' +
+      '<div id="cfLiveDmRecent" class="cf-live-list"><div class="cf-empty">加载中…</div></div>' +
       '<p class="cf-sub">弹幕与题目每 2 秒自动同步；无需刷新页面。' +
       '同一道题之内（以及首个题目之前）前三位发送者依次显示为 <b class="cf-dm-rank-1">第 1 名 紫</b>、' +
       '<b class="cf-dm-rank-2">第 2 名 黄</b>、<b class="cf-dm-rank-3">第 3 名 蓝</b>。</p>';
     openModal("课堂互动 · 学生端", body, '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
     refreshStudentAtt();
     renderHands();
+    refreshSignalPanels();
     var f = byId("cfLiveDmText");
     f.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); sendLive(); } });
   }
@@ -1797,7 +1844,9 @@
   }
   /* 返回 { 弹幕id: 本轮名次 }，名次从 1 开始按 id 升序 */
   function rankDanmaku(rows, qs){
-    var sorted = (rows || []).slice().sort(function(a, b){ return a.id - b.id; });
+    var sorted = (rows || []).filter(function(r){
+      return !(cloud() && cloud().isMetaRow && cloud().isMetaRow(r));
+    }).sort(function(a, b){ return a.id - b.id; });
     var count = {}, out = {};
     sorted.forEach(function(r){
       var k = dmRoundOf(r, qs);
@@ -2160,12 +2209,936 @@
     renderQuizChapters();
   }
 
+  /* ================= v1.8 课堂互动工具箱 ================= */
+
+  var TOOL_DEFAULT_REACTION_EMOJIS = ["👍", "❤️", "😂", "🎉", "🔥", "👏", "🤔", "😮"];
+  var PICK_KEY_PREFIX = "isad_classflow_pick_v1_";
+
+  function signalData(){
+    if(!hasCloud() || !cloud().classifyDanmaku) return null;
+    return cloud().classifyDanmaku(state.live.dmList || []);
+  }
+  function currentRole(){ var id = liveIdentity(); return id ? id.role : ""; }
+  function liveRoom(){
+    var id = liveIdentity();
+    return id ? (id.room || (cloud() && cloud().config.defaultRoom) || "ISAD") : "local";
+  }
+  function rosterUniqueNames(){
+    var seen = {}, out = [];
+    (state.roster.学生 || []).forEach(function(s){
+      var n = trim(s.姓名 || s.name || "");
+      if(n && !seen[n]){ seen[n] = true; out.push(n); }
+    });
+    return out;
+  }
+  function toolCard(key, icon, title, desc, disabled){
+    return '<button type="button" class="cf-toolcard' + (disabled ? ' is-disabled' : '') + '" data-cf-modal="tool:' + key + '"' + (disabled ? ' disabled' : '') + '>' +
+      '<span class="cf-toolcard-ico">' + icon + '</span>' +
+      '<span class="cf-toolcard-body"><b>' + title + '</b><small>' + desc + '</small></span></button>';
+  }
+  function openToolbox(){
+    var id = liveIdentity();
+    var teacher = id && id.role === "teacher";
+    var any = !!id;
+    var body = '<p class="cf-sub">ClassFlow v1.8 互动工具箱：随机点名、词云、提问墙、抢答、计时、积分与表情反应。所有新互动继续复用现有云端表，不新增表结构。</p>';
+    body += '<div class="cf-toolbox-grid">';
+    if(!any || teacher){
+      body += toolCard("pick", "🎯", "随机点名", "抽签转盘 / 不重复抽取 / 随机分组", false);
+      body += toolCard("group", "🧩", "随机分组", "把名单随机分成若干组", false);
+    }
+    body += toolCard("wordcloud", "☁️", "实时词云", "学生用一个词回答，实时聚合", !any);
+    body += toolCard("questions", "🙋", "匿名提问墙", "匿名提问 / 点赞排队 / 标记已答", !any);
+    body += toolCard("buzz", "⚡", "小组抢答器", "学生抢答，教师看前三名", !any);
+    body += toolCard("timer", "⏱️", "课堂计时器", "1 / 3 / 5 分钟倒计时", false);
+    body += toolCard("points", "🏆", "课堂积分榜", "答题 / 互动积分与成就徽章", !any);
+    body += toolCard("reactions", "🎉", "表情反应", "送表情，触发教师端表情雨", !any);
+    body += '</div>';
+    if(!any){
+      body += '<p class="cf-sub">灰色的工具需要先进入课堂：点下方「进入课堂」，填课堂号和昵称即可。随机点名、随机分组和计时器可以先本地使用。</p>';
+    } else {
+      body += '<p class="cf-sub">当前身份：' + (teacher ? "教师" : "学生") + ' · 课堂 ' + esc(liveRoom()) + '</p>';
+    }
+    var foot = '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>' +
+      (!any ? '<button type="button" class="cf-btn" data-cf-modal="liveOpen">进入课堂</button>'
+            : '<button type="button" class="cf-btn ghost" data-cf-modal="liveOpen">返回互动</button>');
+    openModal("ClassFlow 工具箱", body, foot);
+  }
+  function openTool(name){
+    if(!name) return openToolbox();
+    var id = liveIdentity();
+    if((name === "wordcloud" || name === "questions" || name === "buzz" || name === "points" || name === "reactions") && !id){
+      toast("请先进入课堂（点「互动」）", "warn");
+      return openLiveEntry();
+    }
+    if((name === "pick" || name === "group") && id && id.role === "student"){
+      toast("仅教师可用", "warn");
+      return openToolbox();
+    }
+    if(name === "pick") return openPickTool();
+    if(name === "group") return openGroupTool();
+    if(name === "wordcloud") return openWordCloudTool();
+    if(name === "questions") return openQuestionWallTool();
+    if(name === "buzz") return openBuzzTool();
+    if(name === "timer") return openTimerTool();
+    if(name === "points") return openPointsTool();
+    if(name === "reactions") return openReactionTool();
+    return openToolbox();
+  }
+
+  /* ---------------- 表情反应 ---------------- */
+  function reactionEmojiList(){
+    if(cloud() && cloud().reactionEmojis && cloud().reactionEmojis.length) return cloud().reactionEmojis;
+    return TOOL_DEFAULT_REACTION_EMOJIS;
+  }
+  function reactionBarHtml(targetId, compact){
+    var id = targetId || 0;
+    return '<div class="cf-react-bar' + (compact ? ' compact' : '') + '">' + reactionEmojiList().map(function(e){
+      return '<button type="button" class="cf-react-btn" data-cf-modal="react:' + e + ':' + id + '" title="送 ' + e + '">' + e + '</button>';
+    }).join("") + '</div>';
+  }
+  function reactionButtonsFor(id){
+    return '<span class="cf-dm-react">' +
+      '<button type="button" class="cf-react-mini" data-cf-modal="react:👍:' + id + '" title="点赞">👍</button>' +
+      '<button type="button" class="cf-react-mini" data-cf-modal="react:❤️:' + id + '" title="喜欢">❤️</button>' +
+      '</span>';
+  }
+  function reactionMap(){
+    var sig = signalData(), map = {};
+    if(!sig) return map;
+    (sig.reactions || []).forEach(function(r){
+      var t = String(r.targetId || 0);
+      if(!map[t]) map[t] = {};
+      map[t][r.emoji] = (map[t][r.emoji] || 0) + 1;
+    });
+    return map;
+  }
+  function reactionCountHtml(targetId, max){
+    var map = reactionMap(), o = map[String(targetId || 0)] || {};
+    var keys = Object.keys(o).sort(function(a, b){ return o[b] - o[a]; });
+    if(max) keys = keys.slice(0, max);
+    return keys.map(function(e){ return '<span class="cf-react-count">' + e + ' ' + o[e] + '</span>'; }).join("");
+  }
+  function spawnEmoji(emoji, count){
+    var layer = byId("cfEmojiRain");
+    if(!layer){
+      layer = document.createElement("div");
+      layer.id = "cfEmojiRain";
+      layer.className = "cf-emoji-rain";
+      layer.setAttribute("aria-hidden", "true");
+      document.body.appendChild(layer);
+    }
+    var n = count || 1;
+    for(var i = 0; i < n; i++){
+      (function(){
+        var s = document.createElement("span");
+        s.className = "cf-emoji-rain-item";
+        s.textContent = emoji;
+        s.style.left = (5 + Math.random() * 90) + "%";
+        s.style.fontSize = (22 + Math.random() * 22) + "px";
+        s.style.animationDelay = (Math.random() * 0.6) + "s";
+        s.style.animationDuration = (1.8 + Math.random() * 1.6) + "s";
+        layer.appendChild(s);
+        s.addEventListener("animationend", function(){ s.remove(); });
+      })();
+    }
+  }
+  function sendReactionFromUi(emoji, targetId){
+    if(!liveIdentity()){ toast("请先进入课堂", "warn"); return; }
+    cloud().sendReaction(emoji, targetId).then(function(row){
+      if(row && row.id) state.tools.suppressEmoji[row.id] = true;
+      spawnEmoji(emoji, targetId ? 2 : 6);
+    }).catch(function(err){ toast(err.message, "warn"); });
+  }
+  function openReactionTool(){
+    var body = '<p class="cf-sub">点一个表情，全班和教师端会出现表情雨；也可以给具体弹幕点赞。</p>' +
+      '<div class="cf-react-stage">' + reactionBarHtml(0) + '</div>' +
+      '<div id="cfReactionStats" class="cf-react-stats"></div>';
+    openModal("表情反应", body, '<button type="button" class="cf-btn ghost" data-cf-modal="tools">← 返回工具箱</button><button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    renderReactionStats();
+  }
+  function renderReactionStats(){
+    var box = byId("cfReactionStats");
+    if(!box) return;
+    var sig = signalData();
+    if(!sig) return;
+    var counts = {}, total = 0;
+    (sig.reactions || []).forEach(function(r){
+      if(!r.emoji) return;
+      counts[r.emoji] = (counts[r.emoji] || 0) + 1;
+      total++;
+    });
+    var keys = Object.keys(counts).sort(function(a, b){ return counts[b] - counts[a]; });
+    box.innerHTML = total
+      ? '<div class="cf-react-total">已收到 ' + total + ' 次表情反应</div><div class="cf-react-stats-list">' + keys.map(function(e){ return '<span class="cf-react-stat">' + e + ' ' + counts[e] + '</span>'; }).join("") + '</div>'
+      : '<div class="cf-empty">还没有人送表情</div>';
+  }
+
+  /* ---------------- A 随机点名 / 随机分组 ---------------- */
+  function pickKey(room){ return PICK_KEY_PREFIX + encodeURIComponent(room || "local"); }
+  function pickLoad(room){
+    try { var raw = localStorage.getItem(pickKey(room)); var a = raw ? JSON.parse(raw) : []; return Array.isArray(a) ? a : []; } catch(e){ return []; }
+  }
+  function pickSave(room, arr){ try { localStorage.setItem(pickKey(room), JSON.stringify(arr || [])); } catch(e){} }
+  function renderPickTool(){
+    var meta = byId("cfPickMeta"), hist = byId("cfPickHistory");
+    var names = rosterUniqueNames(), drawn = state.tools.pickDrawn || [];
+    if(meta) meta.textContent = "名单 " + names.length + " 人 · 本轮已抽 " + drawn.length + " 人";
+    if(hist) hist.innerHTML = drawn.length ? drawn.map(function(n){ return '<span class="cf-pick-chip">' + esc(n) + '</span>'; }).join("") : '<span class="cf-sub">还没有抽过</span>';
+  }
+  function openPickTool(){
+    var names = rosterUniqueNames();
+    if(!names.length){
+      openModal("随机点名", '<div class="cf-empty">本机还没有名单，请先导入名单。</div>', '<button type="button" class="cf-btn" data-cf-modal="import">导入名单</button><button type="button" class="cf-btn ghost" data-cf-modal="tools">← 返回工具箱</button>');
+      return;
+    }
+    state.tools.pickDrawn = pickLoad(liveRoom());
+    var body = '<p class="cf-sub">从本机名单里随机抽人；勾选「不重复抽取」后，已抽过的名字本轮不再出现。</p>' +
+      '<div class="cf-pick-stage"><div class="cf-pick-wheel" id="cfPickWheel"><span id="cfPickResult">准备抽签</span></div></div>' +
+      '<div class="cf-pick-meta" id="cfPickMeta"></div>' +
+      '<label class="cf-check"><input type="checkbox" id="cfPickNoRepeat" checked> 不重复抽取</label>' +
+      '<div class="cf-pick-actions">' +
+        '<button type="button" class="cf-btn" data-cf-modal="pickStart">开始抽签</button>' +
+        '<button type="button" class="cf-btn ghost" data-cf-modal="pickReset">重置已抽</button>' +
+        '<button type="button" class="cf-btn ghost" data-cf-modal="tool:group">随机分组</button>' +
+      '</div>' +
+      '<h4 class="cf-h4">本轮已抽</h4><div id="cfPickHistory" class="cf-pick-history"></div>';
+    openModal("随机点名 / 抽签", body, '<button type="button" class="cf-btn ghost" data-cf-modal="tools">← 返回工具箱</button><button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    renderPickTool();
+  }
+  function pickStart(){
+    var names = rosterUniqueNames();
+    if(!names.length){ toast("请先导入名单", "warn"); return; }
+    if(state.tools.pickSpinning) return;
+    var noRepeat = byId("cfPickNoRepeat") && byId("cfPickNoRepeat").checked;
+    var drawn = state.tools.pickDrawn || [];
+    var pool = noRepeat ? names.filter(function(n){ return drawn.indexOf(n) < 0; }) : names.slice();
+    if(!pool.length){ toast("本轮已经抽完，请重置已抽名单", "warn"); return; }
+    var result = byId("cfPickResult"), wheel = byId("cfPickWheel");
+    if(!result) return;
+    state.tools.pickSpinning = true;
+    if(wheel) wheel.classList.add("cf-pick-spin");
+    var finalName = pool[Math.floor(Math.random() * pool.length)];
+    var ticks = 0, total = 24;
+    clearInterval(state.tools.pickTimer);
+    state.tools.pickTimer = setInterval(function(){
+      if(!byId("cfPickResult")){ clearInterval(state.tools.pickTimer); state.tools.pickTimer = null; state.tools.pickSpinning = false; return; }
+      ticks++;
+      if(ticks < total){
+        byId("cfPickResult").textContent = pool[Math.floor(Math.random() * pool.length)];
+      } else {
+        clearInterval(state.tools.pickTimer); state.tools.pickTimer = null;
+        state.tools.pickSpinning = false;
+        if(wheel) wheel.classList.remove("cf-pick-spin");
+        byId("cfPickResult").textContent = finalName;
+        if(noRepeat && drawn.indexOf(finalName) < 0){ drawn.push(finalName); state.tools.pickDrawn = drawn; pickSave(liveRoom(), drawn); }
+        renderPickTool();
+        spawnEmoji("🎉", 8);
+        toast("抽到：" + finalName);
+      }
+    }, 60);
+  }
+  function pickReset(){
+    state.tools.pickDrawn = [];
+    pickSave(liveRoom(), []);
+    renderPickTool();
+    toast("已重置本轮抽签");
+  }
+  function renderGroupResult(groups){
+    var box = byId("cfGroupResult");
+    if(!box) return;
+    box.innerHTML = groups.length ? '<div class="cf-group-grid">' + groups.map(function(g, i){
+      return '<div class="cf-group-card"><div class="cf-group-head"><b>第 ' + (i + 1) + ' 组</b><span class="cf-sub">' + g.length + ' 人</span></div><div class="cf-group-names">' +
+        g.map(function(n){ return '<span>' + esc(n) + '</span>'; }).join("") + '</div></div>';
+    }).join("") + '</div>' : '';
+  }
+  function openGroupTool(){
+    var names = rosterUniqueNames();
+    var max = Math.max(2, names.length);
+    var body = '<p class="cf-sub">把本机名单随机分成若干组，适合小组讨论、抢答和项目分工。</p>' +
+      '<div class="cf-group-form"><label class="cf-field"><span>分成几组</span><input id="cfGroupCount" type="number" min="2" max="' + max + '" value="' + Math.min(4, Math.max(2, names.length)) + '"></label>' +
+      '<button type="button" class="cf-btn" data-cf-modal="groupStart">随机分组</button></div>' +
+      '<div id="cfGroupResult" class="cf-group-result"></div>';
+    openModal("随机分组", body, '<button type="button" class="cf-btn ghost" data-cf-modal="tools">← 返回工具箱</button><button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    if(!names.length){ byId("cfGroupResult").innerHTML = '<div class="cf-empty">本机还没有名单，请先导入名单。</div>'; }
+  }
+  function groupStart(){
+    var names = rosterUniqueNames();
+    if(!names.length){ toast("请先导入名单", "warn"); return; }
+    var el = byId("cfGroupCount");
+    var n = parseInt(el && el.value, 10) || 4;
+    if(n < 2){ toast("至少分成 2 组", "warn"); return; }
+    if(n > names.length){ toast("组数不能超过人数", "warn"); return; }
+    var arr = shuffleArr(names.slice());
+    var groups = [];
+    for(var i = 0; i < n; i++) groups.push([]);
+    arr.forEach(function(name, i){ groups[i % n].push(name); });
+    renderGroupResult(groups);
+  }
+
+  /* ---------------- C 实时词云 ---------------- */
+  function wordCloudRounds(sig){
+    var events = [];
+    (sig.wordPrompts || []).forEach(function(p){ events.push({id:p.id, type:"prompt", row:p}); });
+    (sig.wordAnswers || []).forEach(function(a){ events.push({id:a.id, type:"answer", row:a}); });
+    (sig.wordEnds || []).forEach(function(e){ events.push({id:e.id, type:"end", row:e}); });
+    events.sort(function(a, b){ return a.id - b.id; });
+    var rounds = [], cur = null;
+    events.forEach(function(ev){
+      if(ev.type === "prompt"){
+        cur = { prompt: ev.row, answers: [], ended: false, end: null };
+        rounds.push(cur);
+      } else if(ev.type === "answer"){
+        if(cur && !cur.ended) cur.answers.push(ev.row);
+      } else if(ev.type === "end"){
+        if(cur){ cur.ended = true; cur.end = ev.row; }
+      }
+    });
+    return rounds;
+  }
+  function wordCloudData(){
+    var sig = signalData();
+    if(!sig) return null;
+    var rounds = wordCloudRounds(sig);
+    var latest = rounds.length ? rounds[rounds.length - 1] : null;
+    var byName = {};
+    if(latest){
+      latest.answers.forEach(function(a){ byName[a.nickname || "（未署名）"] = a; });
+    }
+    var answers = Object.keys(byName).map(function(n){ return byName[n]; }).sort(function(a, b){ return a.id - b.id; });
+    var counts = {};
+    answers.forEach(function(a){ var w = trim(a.word); if(w) counts[w] = (counts[w] || 0) + 1; });
+    var list = Object.keys(counts).map(function(w){ return {word:w, count:counts[w]}; }).sort(function(a, b){ return b.count - a.count || a.word.localeCompare(b.word); });
+    return { rounds:rounds, latest:latest, active:!!(latest && !latest.ended), answers:answers, counts:list, participants:answers.length };
+  }
+  function wordCloudHtml(counts, small){
+    if(!counts || !counts.length) return '<div class="cf-empty">等待同学提交关键词…</div>';
+    var palette = ["#0F6E8C", "#1497A8", "#F27A4E", "#E0A82E", "#7C3AED", "#2563EB", "#2E8B57", "#B8860B"];
+    var max = counts[0].count || 1;
+    return '<div class="cf-wordcloud' + (small ? ' small' : '') + '">' + counts.slice(0, 40).map(function(x){
+      var size = small ? (12 + Math.round(12 * x.count / max)) : (14 + Math.round(30 * x.count / max));
+      var color = palette[Math.abs(x.word.length * 7 + x.word.charCodeAt(0)) % palette.length];
+      return '<span class="cf-wordcloud-word" style="font-size:' + size + 'px;color:' + color + '" title="' + x.count + ' 次">' + esc(x.word) + '</span>';
+    }).join("") + '</div>';
+  }
+  function renderWordCloudPanels(){
+    if(!byId("cfWCStatus") && !byId("cfWCStudentStatus")) return;
+    var data = wordCloudData();
+    var tStatus = byId("cfWCStatus"), tCloud = byId("cfWCCloud"), tList = byId("cfWCList"), tCount = byId("cfWCCount");
+    var sStatus = byId("cfWCStudentStatus"), sCloud = byId("cfWCStudentCloud"), sCount = byId("cfWCStudentCount"), myAnswer = byId("cfWCMyAnswer");
+    if(!data){
+      if(tStatus) tStatus.textContent = "云端数据未就绪";
+      if(sStatus) sStatus.textContent = "云端数据未就绪";
+      return;
+    }
+    var latest = data.latest;
+    if(tStatus){
+      tStatus.textContent = !latest ? "还没有发起词云，填写题目后点「发起词云」。" : ((latest.ended ? "本轮已结束" : "进行中") + " · 题目：" + latest.prompt.text + " · " + data.participants + " 人参与");
+    }
+    if(sStatus){
+      sStatus.textContent = !latest ? "等待老师发起词云…" : ((latest.ended ? "本轮已结束" : "进行中") + " · 题目：" + latest.prompt.text);
+    }
+    if(tCloud) tCloud.innerHTML = wordCloudHtml(data.counts, false);
+    if(sCloud) sCloud.innerHTML = wordCloudHtml(data.counts, true);
+    if(tCount) tCount.textContent = data.participants + " 人参与";
+    if(sCount) sCount.textContent = data.participants + " 人参与";
+    if(tList){
+      tList.innerHTML = data.answers.length ? data.answers.slice().reverse().map(function(a){
+        return '<div class="cf-wc-row"><span class="cf-dm-nick">' + esc(a.nickname || "（未署名）") + '</span><span class="cf-dm-text">' + esc(a.word) + '</span></div>';
+      }).join("") : '<div class="cf-empty">暂无回答</div>';
+    }
+    var me = liveIdentity(), myLast = null;
+    if(me && data.answers){ for(var i = 0; i < data.answers.length; i++){ if(data.answers[i].nickname === me.nickname) myLast = data.answers[i]; } }
+    if(myAnswer) myAnswer.textContent = myLast ? ("你已提交：" + myLast.word + "（再次提交会覆盖）") : (latest ? (latest.ended ? "本轮已结束" : "还没有提交关键词") : "等待老师发起");
+    var btn = byId("cfWCSubmitBtn"), endBtn = byId("cfWCEndBtn");
+    if(btn) btn.disabled = !data.active;
+    if(endBtn) endBtn.disabled = !data.active;
+    var input = byId("cfWCWord"); if(input) input.disabled = !data.active;
+  }
+  function openWordCloudTool(){
+    var data = wordCloudData();
+    var id = liveIdentity();
+    var teacher = id && id.role === "teacher";
+    var body;
+    if(teacher){
+      var latestPrompt = data && data.latest ? data.latest.prompt.text : "";
+      body = '<p class="cf-sub">教师发起题目，学生用一个词回答；教师端实时聚合成词云。同一轮每人只取最后一次回答。</p>' +
+        '<div class="cf-wc-form"><label class="cf-field"><span>词云题目</span><input id="cfWCPrompt" type="text" maxlength="80" value="' + esc(latestPrompt) + '" placeholder="例如：用一个词形容今天的知识点"></label>' +
+        '<button type="button" class="cf-btn" data-cf-modal="wcStart">发起 / 换题</button>' +
+        '<button type="button" class="cf-btn ghost" id="cfWCEndBtn" data-cf-modal="wcEnd">结束本轮</button></div>' +
+        '<div class="cf-wc-current" id="cfWCStatus">加载中…</div>' +
+        '<div class="cf-wc-count" id="cfWCCount"></div>' +
+        '<div class="cf-wc-cloud" id="cfWCCloud"><div class="cf-empty">加载中…</div></div>' +
+        '<h4 class="cf-h4">最近回答</h4><div id="cfWCList" class="cf-live-list cf-wc-list"><div class="cf-empty">加载中…</div></div>';
+    } else {
+      var me = liveIdentity(), mine = null;
+      if(data && data.answers){ for(var i = 0; i < data.answers.length; i++){ if(data.answers[i].nickname === me.nickname) mine = data.answers[i]; } }
+      body = '<p class="cf-sub">输入一个关键词提交；同一轮每人只计最后一次。提交后教师端词云会实时更新。</p>' +
+        '<div class="cf-wc-current" id="cfWCStudentStatus">加载中…</div>' +
+        '<div class="cf-wc-count" id="cfWCStudentCount"></div>' +
+        '<div class="cf-wc-cloud" id="cfWCStudentCloud"><div class="cf-empty">加载中…</div></div>' +
+        '<label class="cf-field"><span>你的关键词</span><input id="cfWCWord" type="text" maxlength="24" placeholder="例如：RAG" value="' + esc(mine ? mine.word : "") + '"></label>' +
+        '<button type="button" class="cf-btn" id="cfWCSubmitBtn" data-cf-modal="wcSubmit">提交关键词</button>' +
+        '<div class="cf-sub" id="cfWCMyAnswer"></div>';
+    }
+    openModal("实时词云", body, '<button type="button" class="cf-btn ghost" data-cf-modal="tools">← 返回工具箱</button><button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    renderWordCloudPanels();
+    var w = byId("cfWCWord");
+    if(w) w.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); wcSubmit(); } });
+    var p = byId("cfWCPrompt");
+    if(p) p.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); wcStart(); } });
+  }
+  function wcStart(){
+    if(currentRole() !== "teacher"){ toast("仅教师可发起词云", "warn"); return; }
+    var el = byId("cfWCPrompt"), text = el ? el.value.trim() : "";
+    if(!text){ toast("请输入词云题目", "warn"); return; }
+    cloud().sendWordCloudStart(text).then(function(){ toast("词云已发起"); }).catch(function(err){ toast(err.message, "warn"); });
+  }
+  function wcEnd(){
+    if(currentRole() !== "teacher"){ toast("仅教师可结束词云", "warn"); return; }
+    cloud().sendWordCloudEnd().then(function(){ toast("本轮词云已结束"); }).catch(function(err){ toast(err.message, "warn"); });
+  }
+  function wcSubmit(){
+    var el = byId("cfWCWord"), text = el ? el.value.trim() : "";
+    if(!text){ toast("请输入一个关键词", "warn"); return; }
+    cloud().sendWordCloudAnswer(text).then(function(){ if(el) el.value = ""; toast("已提交关键词"); }).catch(function(err){ toast(err.message, "warn"); });
+  }
+
+  /* ---------------- E 匿名提问墙 ---------------- */
+  function questionWallData(){
+    var sig = signalData();
+    if(!sig) return null;
+    var up = {};
+    (sig.upvotes || []).forEach(function(u){
+      var qid = String(u.questionId);
+      if(!up[qid]) up[qid] = { count: 0, voters: {} };
+      if(!up[qid].voters[u.nickname]){ up[qid].voters[u.nickname] = true; up[qid].count++; }
+    });
+    var answered = {};
+    (sig.answered || []).forEach(function(a){ answered[String(a.questionId)] = true; });
+    var list = (sig.questions || []).filter(function(q){ return q.visible !== false && q.text; }).map(function(q){
+      var u = up[String(q.id)] || { count: 0, voters: {} };
+      return { id:q.id, text:q.text, nickname:q.nickname, anonymous:q.anonymous, created_at:q.created_at,
+        upvotes:u.count, voters:u.voters, answered:!!answered[String(q.id)] };
+    }).sort(function(a, b){
+      if(a.answered !== b.answered) return a.answered ? 1 : -1;
+      if(b.upvotes !== a.upvotes) return b.upvotes - a.upvotes;
+      return b.id - a.id;
+    });
+    return { list:list, me:liveIdentity() };
+  }
+  function renderQuestionWallPanels(){
+    var tList = byId("cfWallList"), sList = byId("cfWallStudentList");
+    if(!tList && !sList) return;
+    var data = questionWallData();
+    if(!data){
+      if(tList) tList.innerHTML = '<div class="cf-empty">云端数据未就绪</div>';
+      if(sList) sList.innerHTML = '<div class="cf-empty">云端数据未就绪</div>';
+      return;
+    }
+    var me = data.me;
+    var tCount = byId("cfWallCount"), sCount = byId("cfWallStudentCount");
+    if(tCount) tCount.textContent = "共 " + data.list.length + " 题 · 未答 " + data.list.filter(function(q){ return !q.answered; }).length;
+    if(sCount) sCount.textContent = "共 " + data.list.length + " 题";
+    if(tList){
+      tList.innerHTML = data.list.length ? data.list.map(function(q){
+        return '<div class="cf-wall-row' + (q.answered ? ' answered' : '') + '">' +
+          '<div class="cf-wall-head"><span class="cf-wall-id">#' + q.id + '</span>' +
+          (q.anonymous ? '<span class="cf-wall-anon">匿名</span>' : '<span class="cf-wall-nick">' + esc(q.nickname || "同学") + '</span>') +
+          '<span class="cf-wall-up">👍 ' + q.upvotes + '</span>' +
+          (q.answered ? '<span class="cf-wall-done">已答</span>' : '') +
+          '</div><div class="cf-wall-text">' + esc(q.text) + '</div>' +
+          '<div class="cf-wall-actions">' +
+          (q.answered ? '' : '<button type="button" class="cf-btn ghost" data-cf-modal="qAnswered:' + q.id + '">标记已答</button>') +
+          '<button type="button" class="cf-btn ghost" data-cf-modal="qHide:' + q.id + '">屏蔽</button></div></div>';
+      }).join("") : '<div class="cf-empty">还没有同学提问</div>';
+    }
+    if(sList){
+      sList.innerHTML = data.list.length ? data.list.map(function(q){
+        var voted = !!(me && q.voters && q.voters[me.nickname]);
+        return '<div class="cf-wall-row' + (q.answered ? ' answered' : '') + '">' +
+          '<div class="cf-wall-head"><span class="cf-wall-id">#' + q.id + '</span>' +
+          (q.anonymous ? '<span class="cf-wall-anon">匿名</span>' : '<span class="cf-wall-nick">' + esc(q.nickname || "同学") + '</span>') +
+          '<span class="cf-wall-up">👍 ' + q.upvotes + '</span>' +
+          (q.answered ? '<span class="cf-wall-done">已答</span>' : '') + '</div>' +
+          '<div class="cf-wall-text">' + esc(q.text) + '</div>' +
+          '<div class="cf-wall-actions"><button type="button" class="cf-btn' + (voted ? ' ghost' : '') + '" data-cf-modal="qUpvote:' + q.id + '"' + (voted ? ' disabled' : '') + '>' + (voted ? '已顶' : '顶') + ' ' + q.upvotes + '</button></div></div>';
+      }).join("") : '<div class="cf-empty">还没有人提问，来抛第一个问题吧。</div>';
+    }
+  }
+  function openQuestionWallTool(){
+    var id = liveIdentity();
+    var teacher = id && id.role === "teacher";
+    var body;
+    if(teacher){
+      body = '<p class="cf-sub">学生可匿名提问，其他同学点「顶」排序；教师可标记已答或屏蔽。</p>' +
+        '<div class="cf-wall-count" id="cfWallCount"></div>' +
+        '<div id="cfWallList" class="cf-wall-list"><div class="cf-empty">加载中…</div></div>';
+    } else {
+      body = '<p class="cf-sub">匿名提问不会显示昵称；其他同学可以点「顶」把好问题顶上来。</p>' +
+        '<label class="cf-field"><span>你的问题</span><input id="cfWallText" type="text" maxlength="160" placeholder="例如：RAG 的召回结果怎么评测？"></label>' +
+        '<label class="cf-check"><input type="checkbox" id="cfWallAnon" checked> 匿名提问（不显示昵称）</label>' +
+        '<button type="button" class="cf-btn" data-cf-modal="qAsk">提交问题</button>' +
+        '<div class="cf-wall-count" id="cfWallStudentCount"></div>' +
+        '<div id="cfWallStudentList" class="cf-wall-list"><div class="cf-empty">加载中…</div></div>';
+    }
+    openModal("匿名提问墙", body, '<button type="button" class="cf-btn ghost" data-cf-modal="tools">← 返回工具箱</button><button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    renderQuestionWallPanels();
+    var inp = byId("cfWallText");
+    if(inp) inp.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); qAsk(); } });
+  }
+  function qAsk(){
+    var el = byId("cfWallText"), text = el ? el.value.trim() : "";
+    if(!text){ toast("请输入问题", "warn"); return; }
+    var anon = byId("cfWallAnon") ? byId("cfWallAnon").checked : true;
+    cloud().sendQuestion(text, anon).then(function(){ if(el) el.value = ""; toast("问题已提交"); }).catch(function(err){ toast(err.message, "warn"); });
+  }
+  function qUpvote(id){ cloud().upvoteQuestion(id).then(function(){ toast("已顶"); }).catch(function(err){ toast(err.message, "warn"); }); }
+  function qAnswered(id){ cloud().markAnswered(id).then(function(){ toast("已标记为已答"); }).catch(function(err){ toast(err.message, "warn"); }); }
+  function qHide(id){ cloud().hideDanmaku(id).then(function(){ toast("已屏蔽该问题"); }).catch(function(err){ toast(err.message, "warn"); }); }
+
+  /* ---------------- G 小组抢答器 ---------------- */
+  function buzzData(){
+    var sig = signalData();
+    if(!sig) return null;
+    var starts = (sig.buzzStarts || []).slice().sort(function(a, b){ return a.id - b.id; });
+    var start = starts.length ? starts[starts.length - 1] : null;
+    if(!start) return { start:null, active:false, ended:false, end:null, roundId:"", rows:[], top:[] };
+    var rid = start.roundId, end = null;
+    (sig.buzzEnds || []).forEach(function(e){ if(e.roundId === rid && e.id > start.id) end = e; });
+    var rows = (sig.buzz || []).filter(function(b){ return b.roundId === rid; }).sort(function(a, b){ return a.id - b.id; });
+    return { start:start, active:!end, ended:!!end, end:end, roundId:rid, rows:rows, top:rows.slice(0, 3) };
+  }
+  function renderBuzzPanels(){
+    var tStatus = byId("cfBuzzStatus"), tList = byId("cfBuzzList");
+    var sStatus = byId("cfBuzzStudentStatus"), sList = byId("cfBuzzStudentList");
+    if(!tStatus && !sStatus) return;
+    var data = buzzData();
+    if(!data){
+      if(tStatus) tStatus.textContent = "云端数据未就绪";
+      if(sStatus) sStatus.textContent = "云端数据未就绪";
+      return;
+    }
+    var me = liveIdentity();
+    var myRow = me ? data.rows.filter(function(r){ return r.nickname === me.nickname; })[0] : null;
+    if(tStatus) tStatus.textContent = !data.start ? "未开始" : (data.active ? "进行中 · 已抢答 " + data.rows.length + " 人" : "本轮已结束");
+    if(sStatus){
+      if(!data.start) sStatus.textContent = "等待老师开始抢答…";
+      else if(data.active) sStatus.textContent = "抢答进行中" + (myRow ? " · 你已抢答，第 " + (data.rows.indexOf(myRow) + 1) + " 名" : "");
+      else sStatus.textContent = "本轮已结束" + (myRow ? " · 你第 " + (data.rows.indexOf(myRow) + 1) + " 名" : "");
+    }
+    var startBtn = byId("cfBuzzStartBtn"), endBtn = byId("cfBuzzEndBtn"), nowBtn = byId("cfBuzzNowBtn");
+    if(startBtn) startBtn.textContent = data.active ? "开始新一轮" : "开始抢答";
+    if(endBtn) endBtn.disabled = !data.active;
+    if(nowBtn){ nowBtn.disabled = !data.active || !!myRow; nowBtn.textContent = myRow ? "已抢答" : "抢答"; }
+    if(tList){
+      tList.innerHTML = data.rows.length ? data.rows.map(function(r, i){
+        var rank = i + 1, t = "";
+        if(data.start && data.start.created_at && r.created_at){
+          var dt = (Date.parse(r.created_at) - Date.parse(data.start.created_at)) / 1000;
+          if(dt >= 0 && dt < 600) t = " · " + dt.toFixed(1) + "s";
+        }
+        return '<div class="cf-buzz-row"><span class="cf-buzz-rank' + (rank <= 3 ? ' cf-buzz-rank-' + rank : '') + '">' + rank + '</span>' +
+          '<span class="cf-dm-nick">' + esc(r.nickname) + '</span><span class="cf-dm-text">抢答' + t + '</span></div>';
+      }).join("") : '<div class="cf-empty">还没有人抢答</div>';
+    }
+    if(sList){
+      sList.innerHTML = data.rows.length ? data.rows.slice(0, 10).map(function(r, i){
+        return '<div class="cf-buzz-row"><span class="cf-buzz-rank' + (i < 3 ? ' cf-buzz-rank-' + (i + 1) : '') + '">' + (i + 1) + '</span>' +
+          '<span class="cf-dm-nick">' + esc(r.nickname) + '</span></div>';
+      }).join("") : '<div class="cf-empty">还没有人抢答</div>';
+    }
+  }
+  function openBuzzTool(){
+    var id = liveIdentity();
+    var teacher = id && id.role === "teacher";
+    var body;
+    if(teacher){
+      body = '<p class="cf-sub">教师发起一轮抢答，学生点「抢答」；以云端写入顺序为准。昵称填小组名即可按小组抢答。</p>' +
+        '<div class="cf-buzz-note">2 秒轮询只影响你看到结果的延迟；网络延迟会影响先后，适合课堂氛围，不作严格毫秒级比赛。</div>' +
+        '<div class="cf-buzz-status" id="cfBuzzStatus"></div>' +
+        '<div class="cf-buzz-actions"><button type="button" class="cf-btn" id="cfBuzzStartBtn" data-cf-modal="buzzStart">开始抢答</button>' +
+        '<button type="button" class="cf-btn ghost" id="cfBuzzEndBtn" data-cf-modal="buzzEnd">结束本轮</button></div>' +
+        '<div id="cfBuzzList" class="cf-buzz-list"><div class="cf-empty">加载中…</div></div>';
+    } else {
+      body = '<p class="cf-sub">老师发起后，点下方按钮抢答；每个昵称每轮只记一次。</p>' +
+        '<div class="cf-buzz-status" id="cfBuzzStudentStatus"></div>' +
+        '<button type="button" class="cf-btn cf-buzz-now" id="cfBuzzNowBtn" data-cf-modal="buzzNow">抢答</button>' +
+        '<div id="cfBuzzStudentList" class="cf-buzz-list"><div class="cf-empty">加载中…</div></div>';
+    }
+    openModal("小组抢答器", body, '<button type="button" class="cf-btn ghost" data-cf-modal="tools">← 返回工具箱</button><button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    renderBuzzPanels();
+  }
+  function buzzStart(){
+    if(currentRole() !== "teacher"){ toast("仅教师可发起抢答", "warn"); return; }
+    var rid = String(Date.now());
+    cloud().sendBuzzStart(rid).then(function(){ toast("抢答已开始"); }).catch(function(err){ toast(err.message, "warn"); });
+  }
+  function buzzEnd(){
+    if(currentRole() !== "teacher"){ toast("仅教师可结束抢答", "warn"); return; }
+    var d = buzzData();
+    if(!d || !d.roundId){ toast("当前没有进行中的抢答", "warn"); return; }
+    cloud().sendBuzzEnd(d.roundId).then(function(){ toast("本轮抢答已结束"); }).catch(function(err){ toast(err.message, "warn"); });
+  }
+  function buzzNow(){
+    var d = buzzData();
+    if(!d || !d.active){ toast("老师还没有开始抢答", "warn"); return; }
+    var me = liveIdentity();
+    if(me && d.rows.some(function(r){ return r.nickname === me.nickname; })){ toast("本轮你已经抢答过了", "warn"); return; }
+    cloud().sendBuzz(d.roundId).then(function(){ toast("已抢答"); }).catch(function(err){ toast(err.message, "warn"); });
+  }
+
+  /* ---------------- H 课堂计时器 ---------------- */
+  function latestTimerSignal(){
+    var sig = signalData();
+    if(!sig || !sig.timers || !sig.timers.length) return null;
+    return sig.timers[sig.timers.length - 1];
+  }
+  function fmtTimer(ms){
+    if(ms <= 0) return "00:00";
+    var s = Math.ceil(ms / 1000);
+    var m = Math.floor(s / 60), r = s % 60;
+    return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
+  }
+  function updateTimerDisplays(){
+    var teacherEl = byId("cfTimerTeacher"), studentEl = byId("cfTimerStudent");
+    if(!teacherEl && !studentEl) return;
+    var sig = latestTimerSignal();
+    var signalEnd = sig ? sig.endsAt : 0;
+    var now = Date.now();
+    var teacherEnd = state.tools.timerLocal ? state.tools.timerEndsAt : signalEnd;
+    if(teacherEl){
+      var rem = teacherEnd > 0 ? teacherEnd - now : 0;
+      teacherEl.textContent = teacherEnd > 0 ? (rem > 0 ? fmtTimer(rem) : "时间到") : "未计时";
+      var ts = byId("cfTimerTeacherStatus");
+      if(ts) ts.textContent = teacherEnd > 0 ? (rem > 0 ? "计时中" : "时间到") : "未计时";
+    }
+    if(studentEl){
+      var rem2 = signalEnd > 0 ? signalEnd - now : 0;
+      studentEl.textContent = signalEnd > 0 ? (rem2 > 0 ? fmtTimer(rem2) : "时间到") : "未计时";
+      var ss = byId("cfTimerStudentStatus");
+      if(ss) ss.textContent = signalEnd > 0 ? (rem2 > 0 ? "计时中" : "时间到") : "等待老师发起计时…";
+    }
+    var ends = [];
+    if(teacherEl && teacherEnd > 0) ends.push(teacherEnd);
+    if(studentEl && signalEnd > 0) ends.push(signalEnd);
+    ends.forEach(function(e){
+      if(e <= now && state.tools.timerDoneFor !== e){
+        state.tools.timerDoneFor = e;
+        toast("计时结束");
+        spawnEmoji("⏰", 4);
+      }
+    });
+  }
+  function openTimerTool(){
+    var id = liveIdentity();
+    var student = id && id.role === "student";
+    var body;
+    if(student){
+      body = '<p class="cf-sub">教师开始计时后，这里会显示同样的倒计时。</p>' +
+        '<div class="cf-timer-big" id="cfTimerStudent">未计时</div>' +
+        '<div class="cf-timer-status" id="cfTimerStudentStatus">等待老师发起计时…</div>';
+    } else {
+      body = '<p class="cf-sub">设定 1 / 3 / 5 / 10 分钟，开始后如果已进入课堂会同步到学生端。</p>' +
+        '<div class="cf-timer-big" id="cfTimerTeacher">未计时</div>' +
+        '<div class="cf-timer-status" id="cfTimerTeacherStatus">未计时</div>' +
+        '<div class="cf-timer-presets">' +
+        [1, 3, 5, 10].map(function(m){ return '<button type="button" class="cf-btn ghost" data-cf-modal="timerStart:' + m + '">' + m + ' 分钟</button>'; }).join("") +
+        '</div>' +
+        '<button type="button" class="cf-btn ghost" data-cf-modal="timerStop">停止计时</button>' +
+        '<p class="cf-sub">' + (id ? "已进入课堂：计时会同步到学生端。" : "未进入课堂：只在本机计时，不同步学生端。") + '</p>';
+    }
+    openModal("课堂计时器", body, '<button type="button" class="cf-btn ghost" data-cf-modal="tools">← 返回工具箱</button><button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    updateTimerDisplays();
+  }
+  function timerStart(minutes){
+    if(currentRole() === "student"){ toast("仅教师可控制计时器", "warn"); return; }
+    var m = parseInt(minutes, 10) || 0;
+    if(m < 1 || m > 60){ toast("计时时长无效", "warn"); return; }
+    var end = Date.now() + m * 60000;
+    state.tools.timerLocal = true;
+    state.tools.timerEndsAt = end;
+    state.tools.timerDoneFor = 0;
+    if(liveIdentity()){
+      cloud().sendTimer(end).then(function(){ toast("计时开始：" + m + " 分钟"); }).catch(function(err){ toast(err.message, "warn"); });
+    } else {
+      toast("本地计时开始：" + m + " 分钟（未进入课堂，不同步）");
+    }
+    updateTimerDisplays();
+  }
+  function timerStop(){
+    if(currentRole() === "student"){ toast("仅教师可控制计时器", "warn"); return; }
+    state.tools.timerLocal = true;
+    state.tools.timerEndsAt = 0;
+    state.tools.timerDoneFor = 0;
+    if(liveIdentity()) cloud().sendTimer(0).catch(function(){});
+    updateTimerDisplays();
+    toast("计时已停止");
+  }
+
+  /* ---------------- I 课堂积分榜 / 成就徽章 ---------------- */
+  var POINT_RULES = {
+    quizRight: 2,
+    dmCap: 5,
+    handCap: 4,
+    wordCap: 3,
+    questionCap: 3,
+    buzz: [3, 2, 1],
+    attend: 1
+  };
+  function pointRecord(name){
+    return { name:name, quiz:0, dm:0, hand:0, buzz:0, word:0, question:0, attend:0, manual:0,
+      total:0, quizRight:0, dmCount:0, handCount:0, buzzFirst:0, questionCount:0, wordCount:0, handRaw:0, badges:[] };
+  }
+  function computePoints(){
+    var sig = signalData();
+    if(!sig) return null;
+    var me = liveIdentity();
+    var map = {};
+    function ensure(name){
+      name = trim(name);
+      if(!name) return null;
+      if(!map[name]) map[name] = pointRecord(name);
+      return map[name];
+    }
+    (state.roster.学生 || []).forEach(function(s){ ensure(s.姓名 || s.name); });
+    var quizRows = (state.tools.points && state.tools.points.quiz) || [];
+    var quizLatest = {};
+    quizRows.forEach(function(r){
+      var idx = r.question_id - ((cloud() && cloud().quizBase) || 1000000);
+      var item = QUIZ_BANK[idx];
+      if(!item) return;
+      var name = r.display_name || "（未署名）";
+      quizLatest[name + "|" + r.question_id] = { name:name, ok:parseInt(r.choice, 10) === item.ans };
+    });
+    Object.keys(quizLatest).forEach(function(k){
+      var x = quizLatest[k], rec = ensure(x.name);
+      if(rec && x.ok){ rec.quiz += POINT_RULES.quizRight; rec.quizRight++; }
+    });
+    var att = (state.tools.points && state.tools.points.attRecords) || [];
+    var attNames = {};
+    att.forEach(function(r){
+      var name = r.display_name;
+      if(!name || attNames[name]) return;
+      attNames[name] = true;
+      var rec = ensure(name);
+      if(rec) rec.attend += POINT_RULES.attend;
+    });
+    (sig.normal || []).forEach(function(r){
+      if(r.visible === false) return;
+      var rec = ensure(r.nickname);
+      if(rec) rec.dmCount++;
+    });
+    (sig.hands || []).forEach(function(h){
+      if(!h.visible) return;
+      var rec = ensure(h.nickname);
+      if(!rec) return;
+      rec.handCount++;
+      rec.handRaw += 1 + (h.text ? 1 : 0);
+    });
+    wordCloudRounds(sig).forEach(function(round){
+      var seen = {};
+      (round.answers || []).forEach(function(a){
+        var n = a.nickname;
+        if(!n || seen[n]) return;
+        seen[n] = true;
+        var rec = ensure(n);
+        if(rec) rec.wordCount++;
+      });
+    });
+    (sig.questions || []).forEach(function(q){
+      if(q.visible === false || q.anonymous) return;
+      var rec = ensure(q.nickname);
+      if(rec) rec.questionCount++;
+    });
+    var buzzStarts = {}, buzzGroups = {};
+    (sig.buzzStarts || []).forEach(function(s){ buzzStarts[s.roundId] = s; });
+    (sig.buzz || []).forEach(function(b){
+      if(!buzzStarts[b.roundId]) return;
+      if(!buzzGroups[b.roundId]) buzzGroups[b.roundId] = [];
+      buzzGroups[b.roundId].push(b);
+    });
+    Object.keys(buzzGroups).forEach(function(rid){
+      buzzGroups[rid].slice().sort(function(a, b){ return a.id - b.id; }).slice(0, POINT_RULES.buzz.length).forEach(function(r, i){
+        var rec = ensure(r.nickname);
+        if(!rec) return;
+        rec.buzz += POINT_RULES.buzz[i];
+        if(i === 0) rec.buzzFirst++;
+      });
+    });
+    (sig.points || []).forEach(function(p){
+      if(!p.name) return;
+      var rec = ensure(p.name);
+      if(rec) rec.manual += p.delta;
+    });
+    if(me && me.role === "student") ensure(me.nickname);
+    var list = Object.keys(map).map(function(k){
+      var r = map[k];
+      r.dm = Math.min(r.dmCount, POINT_RULES.dmCap);
+      r.hand = Math.min(r.handRaw, POINT_RULES.handCap);
+      r.word = Math.min(r.wordCount, POINT_RULES.wordCap);
+      r.question = Math.min(r.questionCount, POINT_RULES.questionCap);
+      r.total = r.quiz + r.dm + r.hand + r.buzz + r.word + r.question + r.attend + r.manual;
+      return r;
+    });
+    function award(field, label){
+      var max = 0;
+      list.forEach(function(r){ if(r[field] > max) max = r[field]; });
+      if(!max) return;
+      list.forEach(function(r){ if(r[field] === max) r.badges.push(label); });
+    }
+    award("quizRight", "答题达人");
+    award("dmCount", "弹幕活跃");
+    award("handCount", "举手之星");
+    award("buzzFirst", "抢答王");
+    award("questionCount", "提问之星");
+    award("wordCount", "词云之星");
+    var topTotal = 0;
+    list.forEach(function(r){ if(r.total > topTotal) topTotal = r.total; });
+    if(topTotal > 0) list.forEach(function(r){ if(r.total === topTotal) r.badges.unshift("课堂之星"); });
+    if(me && me.role === "teacher") list = list.filter(function(r){ return r.name !== me.nickname; });
+    list.sort(function(a, b){ return b.total - a.total || a.name.localeCompare(b.name); });
+    return { list:list, rules:POINT_RULES };
+  }
+  function pointsRowHtml(r, i, meName){
+    var badges = (r.badges || []).map(function(b){ return '<span class="cf-points-badge">' + esc(b) + '</span>'; }).join("");
+    var own = meName && r.name === meName ? ' is-me' : '';
+    return '<div class="cf-points-row' + own + '">' +
+      '<span class="cf-points-rank">' + (i + 1) + '</span>' +
+      '<span class="cf-points-name">' + esc(r.name) + badges + '</span>' +
+      '<span class="cf-points-total">' + r.total + ' 分</span>' +
+      '<div class="cf-points-break">答题 ' + r.quiz + ' · 弹幕 ' + r.dm + ' · 举手 ' + r.hand + ' · 抢答 ' + r.buzz + ' · 词云 ' + r.word + ' · 提问 ' + r.question + ' · 签到 ' + r.attend + ' · 手动 ' + r.manual + '</div></div>';
+  }
+  function renderPointsPanel(){
+    var tList = byId("cfPointsList");
+    if(!tList) return;
+    var p = state.tools.points;
+    if(!p.fetchedAt){ tList.innerHTML = '<div class="cf-empty">加载中…（如长时间没有数据，请点「刷新」）</div>'; return; }
+    var data = computePoints();
+    if(!data || !data.list){ tList.innerHTML = '<div class="cf-empty">积分数据未就绪</div>'; return; }
+    var me = liveIdentity();
+    var meName = me && me.role === "student" ? me.nickname : "";
+    var my = null;
+    if(meName){ for(var i = 0; i < data.list.length; i++){ if(data.list[i].name === meName) my = data.list[i]; } }
+    tList.innerHTML = data.list.length ? data.list.map(function(r, i){ return pointsRowHtml(r, i, meName); }).join("") : '<div class="cf-empty">暂无积分数据</div>';
+    var mine = byId("cfPointsMyCard");
+    if(mine){
+      mine.innerHTML = my
+        ? '<div class="cf-points-mine-name">我的积分 · ' + esc(my.name) + '</div>' +
+          '<div class="cf-points-mine-total">' + my.total + ' <small>分</small></div>' +
+          '<div class="cf-points-break">答题 ' + my.quiz + ' · 弹幕 ' + my.dm + ' · 举手 ' + my.hand + ' · 抢答 ' + my.buzz + ' · 词云 ' + my.word + ' · 提问 ' + my.question + ' · 签到 ' + my.attend + ' · 手动 ' + my.manual + '</div>' +
+          '<div>' + (my.badges || []).map(function(b){ return '<span class="cf-points-badge">' + esc(b) + '</span>'; }).join("") + '</div>'
+        : '<div class="cf-empty">还没有你的积分记录，参与课堂互动后会出现。</div>';
+    }
+  }
+  function loadPointsData(force){
+    if(!hasCloud()) return Promise.resolve();
+    var p = state.tools.points;
+    if(!force && p.fetchedAt && Date.now() - p.fetchedAt < 15000) return Promise.resolve();
+    if(p.loading) return p.loading;
+    p.loading = Promise.all([
+      cloud().fetchQuizAnswers().catch(function(){ return []; }),
+      cloud().fetchAttendance(0).catch(function(){ return []; })
+    ]).then(function(res){
+      var quiz = res[0] || [], sessions = res[1] || [];
+      var latest = sessions.length ? sessions[sessions.length - 1] : null;
+      var recs = latest ? cloud().fetchSignRecords(latest.id).catch(function(){ return []; }) : Promise.resolve([]);
+      return recs.then(function(att){
+        p.quiz = quiz;
+        p.attSession = latest;
+        p.attRecords = att || [];
+        p.fetchedAt = Date.now();
+        p.loading = null;
+        renderPointsPanel();
+      });
+    }).catch(function(){ p.loading = null; });
+    return p.loading;
+  }
+  function openPointsTool(){
+    var id = liveIdentity();
+    var teacher = id && id.role === "teacher";
+    var names = rosterUniqueNames();
+    var dl = '<datalist id="cfPointNames">' + names.map(function(n){ return '<option value="' + esc(n) + '"></option>'; }).join("") + '</datalist>';
+    var body = '<p class="cf-sub">积分规则：随堂练习答对 +2；弹幕 +1（上限 5）；举手 +1，带回答再 +1（上限 4）；抢答每轮前三 +3/+2/+1；词云参与 +1（上限 3）；提问 +1（上限 3，匿名不计）；最近一次考勤签到/签退 +1；教师可手动加减分。答题分来自随堂练习；正式考勤平时分仍单独计算。</p>' +
+      '<div class="cf-points-toolbar"><button type="button" class="cf-btn ghost" data-cf-modal="pointsRefresh">刷新</button><button type="button" class="cf-btn ghost" data-cf-modal="tools">← 返回工具箱</button></div>' +
+      (teacher
+        ? '<h4 class="cf-h4">教师手动加减分</h4>' +
+          '<div class="cf-points-form"><label class="cf-field"><span>学生姓名</span><input id="cfPointWho" type="text" maxlength="30" list="cfPointNames" placeholder="输入或选择姓名"></label>' +
+          '<label class="cf-field"><span>加减分</span><select id="cfPointDelta"><option value="1">+1</option><option value="2">+2</option><option value="5">+5</option><option value="-1">-1</option><option value="-2">-2</option><option value="-5">-5</option></select></label>' +
+          '<label class="cf-field"><span>原因（可选）</span><input id="cfPointReason" type="text" maxlength="40" placeholder="例如：主动回答"></label>' +
+          '<button type="button" class="cf-btn" data-cf-modal="pointsAdjust">提交加减分</button></div>' + dl
+        : '<div id="cfPointsMyCard"></div>') +
+      '<h4 class="cf-h4">全班积分榜</h4>' +
+      '<div id="cfPointsList" class="cf-points-list"><div class="cf-empty">加载中…</div></div>';
+    openModal("课堂积分榜", body, '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    loadPointsData(true);
+  }
+  function pointsRefresh(){
+    loadPointsData(true).then(function(){ renderPointsPanel(); });
+  }
+  function pointsAdjust(){
+    if(currentRole() !== "teacher"){ toast("仅教师可调整积分", "warn"); return; }
+    var who = byId("cfPointWho"), delta = byId("cfPointDelta"), reason = byId("cfPointReason");
+    var name = who ? who.value.trim() : "";
+    if(!name){ toast("请输入学生姓名", "warn"); return; }
+    cloud().adjustPoints(name, delta ? delta.value : 0, reason ? reason.value : "").then(function(){
+      toast("已提交加减分");
+      if(reason) reason.value = "";
+      loadPointsData(true);
+    }).catch(function(err){ toast(err.message, "warn"); });
+  }
+
+  /* ---------------- 学生端最近弹幕 + 所有信号面板刷新 ---------------- */
+  function renderStudentDmRecent(){
+    var box = byId("cfLiveDmRecent");
+    if(!box) return;
+    var sig = signalData();
+    if(!sig) return;
+    var rows = (sig.normal || []).filter(function(r){ return r.visible !== false; }).slice(-12).reverse();
+    box.innerHTML = rows.length ? rows.map(function(r){
+      return '<div class="cf-dm-row"><span class="cf-dm-nick">' + esc(r.nickname) + '</span>' +
+        '<span class="cf-dm-text">' + esc(r.content) + '</span>' +
+        reactionButtonsFor(r.id) + '<span class="cf-dm-reacts">' + reactionCountHtml(r.id, 2) + '</span></div>';
+    }).join("") : '<div class="cf-empty">还没有弹幕</div>';
+  }
+  function maybeNotifySignals(rows, wasEmpty){
+    if(wasEmpty || !rows || !rows.length) return;
+    var id = liveIdentity();
+    if(!id || !cloud().metaKind) return;
+    var notices = [];
+    rows.forEach(function(r){
+      var kind = cloud().metaKind(r);
+      if(kind === "reaction" && !state.tools.suppressEmoji[r.id]){
+        var cr = cloud().classifyDanmaku([r]);
+        var em = cr.reactions && cr.reactions.length ? cr.reactions[0].emoji : "";
+        if(em) spawnEmoji(em, 1);
+      }
+      if(id.role === "teacher" && (kind === "question" || kind === "anonQuestion")) notices.push("有新提问");
+      if(id.role === "student" && kind === "buzzStart") notices.push("老师开始抢答啦");
+      if(id.role === "student" && kind === "wordStart") notices.push("老师发起了词云");
+    });
+    if(notices.length) toast(notices[0]);
+  }
+  function refreshSignalPanels(){
+    if(!hasCloud()) return;
+    renderWordCloudPanels();
+    renderQuestionWallPanels();
+    renderBuzzPanels();
+    renderReactionStats();
+    renderStudentDmRecent();
+    if(byId("cfTimerTeacher") || byId("cfTimerStudent")) updateTimerDisplays();
+    if(byId("cfPointsList")){
+      renderPointsPanel();
+      loadPointsData(false);
+    }
+  }
+
   /* ---------------- 启动 ---------------- */
   document.addEventListener("DOMContentLoaded", function(){
     var local = loadLocal();
     if(local) state.roster = local;
     else loadFromRepo(true).catch(function(){});
     initDock();
+    setInterval(updateTimerDisplays, 500);
     if(cloud() && cloud().getIdentity()){
       cloud().ready().then(function(){ startLiveSync(true); }).catch(function(){});
     }
@@ -2210,6 +3183,20 @@
     attHasLoc: attHasLoc,
     attMmSs: attMmSs,
     distanceMeters: distanceMeters,
-    summarizeAttendance: summarizeAttendance
+    summarizeAttendance: summarizeAttendance,
+    getLive: function(){ return state.live; },
+    setLiveRows: function(rows){ state.live.dmList = rows || []; },
+    getToolsState: function(){ return state.tools; },
+    setRosterForTest: function(roster){ state.roster = roster || {课程:"", 更新时间:"", 学生:[]}; },
+    openToolbox: openToolbox,
+    openTool: openTool,
+    computePoints: computePoints,
+    wordCloudRounds: wordCloudRounds,
+    wordCloudData: wordCloudData,
+    questionWallData: questionWallData,
+    buzzData: buzzData,
+    reactionMap: reactionMap,
+    fmtTimer: fmtTimer,
+    pointRules: POINT_RULES
   };
 })();
